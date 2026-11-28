@@ -1,16 +1,16 @@
 {
- "version": 59,
- "label": "v59",
- "built": "23 Nov 2026",
+ "version": 60,
+ "label": "v60",
+ "built": "29 Nov 2026",
  "counts": {
   "days": 39,
   "moves": 15,
   "stays": 9,
-  "events": 9,
+  "events": 11,
   "taxi_cards": 29,
   "hospitals": 14,
-  "places": 86,
-  "vault_items": 70
+  "places": 89,
+  "vault_items": 72
  },
  "test": false
 }

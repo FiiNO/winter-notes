@@ -756,6 +756,11 @@ html[data-role="grand"] .pc-say { min-height: 58px; background: var(--city); bor
 .ctext { min-height: 120px; font-size: 1.15em; margin-top: 8px; }
 .chip.prompt { display: block; width: 100%; text-align: left; font-size: 0.95em; padding: 10px 14px; margin: 6px 0 0; border: 2px dashed var(--border); background: var(--card); color: var(--text); }
 .chip.prompt.on { border-color: var(--city); border-style: solid; background: var(--pale); }
+/* v61: where a postcard was written, offered on a travel day or a day trip (the composer, and "📍 Place" on a posted card) */
+.pc-place { display: flex; flex-wrap: wrap; align-items: center; margin: 10px 0 0; }
+.pc-place .lbl { font-size: 0.85em; font-weight: 700; color: var(--muted); margin: 0 8px 6px 0; }
+.pc-place .chip { margin: 0 6px 6px 0; padding: 8px 13px; font-size: 0.95em; border: 2px solid var(--border); background: var(--card); color: var(--text); cursor: pointer; }
+.pc-place .chip.on { border-color: var(--city); background: var(--pale); }
 .quote { background: var(--pale); border-radius: 14px; padding: 8px 12px; margin: 6px 0; font-size: 0.95em; }
 .emoji-bar { display: flex; overflow-x: auto; padding: 8px 0; touch-action: manipulation; user-select: none; -webkit-user-select: none; scrollbar-width: none; }
 .emoji-bar button { flex: 0 0 auto; width: 52px; height: 52px; margin-right: 6px; font-size: 1.7em; border: 0; border-radius: 14px; background: var(--card); line-height: 1; }

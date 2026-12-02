@@ -123,6 +123,65 @@ window.Journal = (() => {
     const d = dayOf(date);
     return d ? Quests.dayCity(d) : (date < S.family.trip.start ? 'Home' : 'Townsville');
   }
+  /* Where a postcard is from (v61, 2 Dec 2026). Andy, in Vancouver on the morning of the bus: "the cards said whistler…
+     This should be timed as per the itinerary like the world map". cityOf is the day's place, and a travel day's place is
+     where it ends. A postcard written on its own day now asks the legs of the trip (app.js tripLegs) where the family was
+     at that minute: until the day's move leaves, the place it leaves from; on the way, in the air on a flight and still
+     the place left on a bus or a train; once it has arrived, the place it goes to. Back from a day trip, the day keeps
+     the day trip's card. A day with no move, a postcard written for another day, an old diary page and a move with no
+     times in it all keep the day's place, as before. A place picked by hand (c on the postcard) beats all of it.
+     → { city, tz, way, mode, picked }: way and mode only while on the way. */
+  const shownCity = (c) => (c === 'Calgary' ? 'Air' : c);                 // a stopover with no card of its own gets the sky's (as dayCity has it)
+  const nowFor = (ctx) => (S.preview ? (wallMs(S.preview, '12:00', ctx.tz) || Date.now()) : Date.now());   // a previewed day is noon there
+  function placeAt(d, t, ctx) {
+    ctx = ctx || currentContext();
+    const base = cityOf(d, ctx), keep = { city: base, tz: tzOf(base) };
+    let L = [];
+    try { L = t && d ? tripLegs() : []; } catch (e) { L = []; }
+    if (!L.length) return keep;
+    let prev = null, next = null, on = null;
+    for (const lg of L) { if (t >= lg.arr) prev = lg; else if (t >= lg.dep) { on = lg; break; } else { next = lg; break; } }
+    if (on) {
+      if (dateAt(tzOf(on.from), t) !== d && dateAt(tzOf(on.to), t) !== d) return keep;
+      return { city: on.air ? 'Air' : shownCity(on.from), tz: tzOf(on.from), way: on.to, mode: on.mode };
+    }
+    if (prev && dateAt(tzOf(prev.to), prev.arr) === d && dateAt(tzOf(prev.to), t) === d) {          // somewhere we arrived today
+      const day = dayOf(d), dc = day ? Quests.dayCity(day) : '';
+      const stuck = dc && dc !== 'Air' && dc !== 'Home' && dc !== prev.to && L.some((lg) => lg.to === dc && lg.arr <= t && dateAt(tzOf(dc), lg.arr) === d);
+      return stuck ? { city: dc, tz: tzOf(dc) } : { city: shownCity(prev.to), tz: tzOf(prev.to) };
+    }
+    if (next && next.timed && next.date === d && dateAt(tzOf(next.from), t) === d) return { city: next.from === 'Townsville' ? 'Home' : shownCity(next.from), tz: tzOf(next.from) };   // not gone yet
+    return keep;
+  }
+  const placeMemo = { F: null, m: {}, n: 0 };
+  function placeOf(po, ctx) {             // a postcard, or the one being written (a draft has no time yet: now)
+    ctx = ctx || currentContext();
+    if (po.c && Quests.CITY_KEY[po.c]) return { city: po.c, tz: TZ[po.c] || placeAt(po.d, po.t || nowFor(ctx), ctx).tz, picked: true };   // the sky has no clock of its own: the time stays on the clock it was written by
+    if (po.legacy || !po.d) return { city: cityOf(po.d, ctx), tz: tzOf(cityOf(po.d, ctx)) };
+    if (!po.t) return po.mode ? placeAt(po.d, nowFor(ctx), ctx) : { city: cityOf(po.d, ctx), tz: tzOf(cityOf(po.d, ctx)) };
+    if (placeMemo.F !== S.family || placeMemo.n > 4000) { placeMemo.F = S.family; placeMemo.m = {}; placeMemo.n = 0; }
+    const key = po.id + '|' + po.t + '|' + po.d + '|' + cityOf(po.d, ctx);
+    if (!placeMemo.m[key]) { placeMemo.m[key] = placeAt(po.d, po.t, ctx); placeMemo.n++; }
+    return placeMemo.m[key];
+  }
+  /* The places a day's postcards can be from, in the order the day visits them: more than one on a travel day or a day
+     trip. The composer and "Change place" offer them, because the app goes by the timetable and a bus can run late. */
+  const spotMemo = { F: null, m: {} };
+  function placesOn(d, ctx) {
+    const base = cityOf(d, ctx || currentContext()), key = d + '|' + base;
+    if (spotMemo.F !== S.family) { spotMemo.F = S.family; spotMemo.m = {}; }
+    if (spotMemo.m[key]) return spotMemo.m[key].slice();
+    const out = [], add = (c) => { if (c && Quests.CITY_KEY[c] && out.indexOf(c) < 0) out.push(c); };
+    let L = [];
+    try { L = tripLegs(); } catch (e) { L = []; }
+    for (const lg of L) {
+      if (lg.date !== d && dateAt(tzOf(lg.to), lg.arr) !== d) continue;
+      add(lg.from === 'Townsville' ? 'Home' : shownCity(lg.from)); if (lg.air) add('Air'); add(shownCity(lg.to));
+    }
+    add(base);
+    spotMemo.m[key] = out;
+    return out.slice();
+  }
   /* the question of the day: the city's list first (by how many days we have been there), then the general list; the same on every device */
   function promptFor(city, date) {
     const P = (S.family.journal || {}).prompts || {}, key = Quests.CITY_KEY[city] || 'any';
@@ -131,6 +190,10 @@ window.Journal = (() => {
     const nth = S.family.days.filter((d) => d.date < date && Quests.dayCity(d) === city).length;
     const pick = nth < own.length ? own[nth] : any[(nth - own.length + Math.abs(Quests.daysBetween(S.family.trip.start, date))) % Math.max(1, any.length)];
     return { id: String(pick.id || key + nth), q: String(pick.q || pick) };
+  }
+  const placeName = (c) => (c === 'Air' ? 'The sky' : c);
+  function placeRowHtml(spots, cur) {
+    return `<div class="pc-place"><span class="lbl">📍 Sent from</span>` + spots.map((c) => `<button type="button" class="chip${c === cur ? ' on' : ''}" data-place="${esc(c)}" aria-pressed="${c === cur}">${Quests.CITY_EMOJI[c] || '📍'} ${esc(placeName(c))}</button>`).join('') + `</div>`;
   }
   /* Grandma and Grandpa's phone (2 Nov 2026): the newest story day's pictures arrive on their own after a sync, so the latest
      stories open at once; older ones load on tap, or all of them with Settings → Download all pictures. */
@@ -188,6 +251,7 @@ window.Journal = (() => {
     const st = Quests.state(), id = dr.id || Media.newId(), key = 'post|' + id;   // the id it was written under: its pictures sit on the card where the composer showed them
     const v = { on: true, p: dr.p, d: dr.d, t: Date.now(), text: String(dr.text || '').trim().slice(0, MAX_TEXT), mood: dr.mood || '', q: dr.q || '', media: (dr.media || []).slice(0, MAX_MEDIA) };
     const to = Postcard.cleanTo(dr.to); if (to && to !== Postcard.TO) v.to = to;   // a card to someone else says so; the usual one stays as small as before
+    if (dr.c && Quests.CITY_KEY[dr.c]) v.c = dr.c;                              // the place picked in the composer; without one the card goes by the timetable (placeOf)
     J.posts[id] = Object.assign({ id, _t: v.t, _d: st.device }, v);
     for (const m of v.media) if (!J.media[m.id]) J.media[m.id] = { id: m.id, k: m.k, p: v.p, d: v.d, tag: 'story', stub: true };
     await putSealed(key, v);
@@ -215,6 +279,22 @@ window.Journal = (() => {
     for (const m of po.media || []) await deleteMedia(m.id);
     for (const c of J.cmts[id] || []) if (c.media) await deleteMedia(c.media.id);
     delete J.cmts[id];
+  }
+  async function setPlace(id, c) {
+    const po = J.posts[id]; if (!po || po.legacy || !Quests.CITY_KEY[c] || placeOf(po).city === c) return;
+    const v = Object.assign({}, po); delete v.id; delete v._t; delete v._d; delete v.c;
+    if (placeAt(po.d, po.t).city !== c) v.c = c;                           // picked back onto the timetable's own answer: nothing to carry
+    J.posts[id] = Object.assign({ id, _t: po._t, _d: po._d }, v);
+    await putSealed('post|' + id, v);
+  }
+  function pickPlace(id) {
+    const po = J.posts[id]; if (!po) return;
+    const ctx = currentContext(), spots = placesOn(po.d, ctx), cur = placeOf(po, ctx).city;
+    openModal(`<h2 class="h2">📍 Where was this postcard written?</h2><p class="small muted">The app goes by the timetable. If the bus ran late, or the card was written afterwards, pick the place here.</p>${placeRowHtml(spots, cur)}`);
+    $('#modal-inner').querySelectorAll('[data-place]').forEach((b) => b.onclick = () => {
+      closeModal();
+      setPlace(id, b.dataset.place).then(() => { J.html = null; if (S.screen === 'story') renderStory(); }).catch((e) => alert((e && e.message) || 'Could not change the place.'));
+    });
   }
   async function deleteComment(postId, id) {
     const list = J.cmts[postId] || [], c = list.find((x) => x.id === id); if (!c) return;
@@ -458,7 +538,7 @@ window.Journal = (() => {
   function renderComposer() {
     const ov = $('#overlay'), ctx = currentContext(), dr = J.draft, reply = dr.mode === 'reply', grand = Quests.isGrandDevice();
     if (typeof Nav !== 'undefined') Nav.pushOverlay();
-    const post = reply ? J.posts[dr.postId] : null, city = cityOf(dr.d, ctx), prompt = reply ? null : promptFor(city, dr.d);
+    const post = reply ? J.posts[dr.postId] : null, city = reply ? cityOf(dr.d, ctx) : placeOf(dr, ctx).city, prompt = reply ? null : promptFor(city, dr.d);
     const players = Quests.visiblePlayers(), max = reply ? 1 : MAX_MEDIA, av = (p) => Quests.face(p, 'av');   // the face (memoised in quests.js)
     const title = reply ? `💬 ${grand ? 'Write back to' : 'Reply to'} ${esc(Quests.label(post ? post.p : ''))}` : (dr.d === ctx.date ? '✏️ New postcard' : `✏️ For ${esc(fmtDate(dr.d))}`);
     const snaps = `<button class="btn" data-snap="camera">📷 Snap</button><button class="btn" data-snap="library">🖼️ Photos</button><button class="btn" id="c-draw">🖍️ Draw</button>`;
@@ -471,6 +551,8 @@ window.Journal = (() => {
       html += `<div class="cmedia" id="c-media"></div>${grand ? '' : `<div class="row pc-addrow">${snaps}</div>`}`;   // Grandma and Grandpa write back with words and emoji only: no Snap, Photos or Draw (18 Nov 2026)
     } else {
       html += `<div class="pc-edit">${Postcard.cardHtml(dr, { ctx, edit: true, media: dr.media, max: MAX_TEXT })}</div>`;
+      const spots = placesOn(dr.d, ctx); if (spots.indexOf(city) < 0) spots.push(city);
+      if (spots.length > 1) html += placeRowHtml(spots, city);            // a travel day or a day trip: the timetable's answer is marked, and another can be picked
       html += `<div class="row pc-addrow">${snaps}<span class="pc-count" id="c-count"></span></div>`;
       html += `<div class="moods">` + MOODS.map(([id, e, t]) => `<button class="mood${dr.mood === id ? ' on' : ''}" data-mood="${id}"><span class="me">${e}</span><span class="mt">${t}</span></button>`).join('') + `</div>`;
       html += `<button class="chip prompt${dr.q ? ' on' : ''}" id="c-prompt">💭 ${esc(prompt.q)}${dr.q ? ' ✓' : ''}</button>${emoji}`;
@@ -491,7 +573,7 @@ window.Journal = (() => {
     const grow = () => { if (!reply) { ta.style.height = 'auto'; ta.style.height = (ta.scrollHeight + 2) + 'px'; } };   // the card grows with the words
     const redraw = () => {                                               // the pictures, after one is added or taken off
       if (reply) { const cm = ov.querySelector('#c-media'); if (cm) cm.innerHTML = mediaThumbs(dr); }
-      else { const cp = ov.querySelector('#c-photos'); if (cp) cp.innerHTML = Postcard.photosHtml(dr.media, Postcard.themeOf(cityOf(dr.d)), dr.id, { edit: true }); }
+      else { const cp = ov.querySelector('#c-photos'); if (cp) cp.innerHTML = Postcard.photosHtml(dr.media, Postcard.themeOf(placeOf(dr).city), dr.id, { edit: true }); }
       ov.querySelectorAll('[data-rm]').forEach((b) => b.onclick = () => { const id = b.dataset.rm; dr.media = dr.media.filter((m) => m.id !== id); deleteMedia(id); saveDraft(); redraw(); });
       fillMedia(ov); refresh();
       if (!reply) Postcard.fit(ov.querySelector('.cbody'));
@@ -503,6 +585,7 @@ window.Journal = (() => {
       if (!reply) { ov.querySelector('#c-sign').innerHTML = Postcard.signHtml(dr); paper.style.setProperty('--hand', `var(--hand-${Postcard.handOf(dr.p)})`); grow(); }   // the card is signed, and written, by whoever is picked
     });
     ov.querySelectorAll('[data-mood]').forEach((b) => b.onclick = () => { dr.mood = dr.mood === b.dataset.mood ? '' : b.dataset.mood; ov.querySelectorAll('.mood').forEach((x) => x.classList.toggle('on', x.dataset.mood === dr.mood)); ov.querySelector('#c-sign').innerHTML = Postcard.signHtml(dr); FX.haptic(15); saveDraft(); });
+    ov.querySelectorAll('[data-place]').forEach((b) => b.onclick = () => { dr.c = b.dataset.place; saveDraft(); FX.haptic(15); renderComposer(); });   // the card is drawn again as that place's
     const pr = ov.querySelector('#c-prompt');
     if (pr) pr.onclick = () => { dr.q = dr.q ? '' : prompt.q; pr.classList.toggle('on', !!dr.q); pr.textContent = '💭 ' + prompt.q + (dr.q ? ' ✓' : ''); const q = ov.querySelector('#c-q'); q.textContent = dr.q; q.classList.toggle('hidden', !dr.q); saveDraft(); ta.focus(); };
     let timer = null;
@@ -576,7 +659,7 @@ window.Journal = (() => {
      newest few cards and offers the older ones on a button. The same on every device; Grandma and Grandpa's phone has no
      writing, sending or deleting, and larger buttons (styles.css). */
   function timeOf(po, ctx) {
-    try { return new Intl.DateTimeFormat('en-GB', { timeZone: tzOf(cityOf(po.d, ctx)), hour: '2-digit', minute: '2-digit' }).format(new Date(po.t || 0)); } catch (e) { return ''; }
+    try { return new Intl.DateTimeFormat('en-GB', { timeZone: placeOf(po, ctx).tz, hour: '2-digit', minute: '2-digit' }).format(new Date(po.t || 0)); } catch (e) { return ''; }
   }
   function pic(m) { return `<img class="${m.k === 'drawing' ? 'dr' : 'ph'}" data-oid="${esc(m.k === 'drawing' ? m.id : m.id + 't')}" data-kind="${m.k === 'drawing' ? 'drawing' : 'thumb'}" alt="">`; }
   const isNewCard = (po, st) => J.newSince > 0 && !po.legacy && po._d !== st.device && po._t > J.newSince;   // arrived since this device last looked; nothing is "new" on the very first visit
@@ -599,7 +682,7 @@ window.Journal = (() => {
     else {
       const seen = (J.seen[po.id] || []).map((p) => Quests.label(p)), cs = cards && cards[po.id];
       if (seen.length) h += `<div class="pc-seen">👀 Seen by ${esc(seen.join(' and '))}</div>`;
-      h += `<div class="pc-tools">${cs ? (cs.sent ? '<span class="chip pc">📮 sent</span>' : cs.pending ? '<span class="chip pc">📮 waiting for Mum or Dad</span>' : '') : ''}<button class="btn small-btn" data-card="${esc(po.id)}">📤 Send</button>${canDelete(po, st) ? `<button class="btn small-btn del" data-del-post="${esc(po.id)}" aria-label="Delete postcard">🗑️</button>` : ''}</div>`;
+      h += `<div class="pc-tools">${cs ? (cs.sent ? '<span class="chip pc">📮 sent</span>' : cs.pending ? '<span class="chip pc">📮 waiting for Mum or Dad</span>' : '') : ''}<button class="btn small-btn" data-card="${esc(po.id)}">📤 Send</button>${canDelete(po, st) && placesOn(po.d).length > 1 ? `<button class="btn small-btn" data-place-post="${esc(po.id)}">📍 Place</button>` : ''}${canDelete(po, st) ? `<button class="btn small-btn del" data-del-post="${esc(po.id)}" aria-label="Delete postcard">🗑️</button>` : ''}</div>`;
     }
     return h + `</div>`;
   }
@@ -620,7 +703,7 @@ window.Journal = (() => {
     const used = usedMediaIds(), cards = Quests.cardStatuses ? Quests.cardStatuses(st) : {}, days = {}, count = {};
     const dayAt = (d) => (days[d] = days[d] || { posts: [], loose: [] });
     const all = ordered();
-    for (const po of all) { dayAt(po.d).posts.push(po); const c = cityOf(po.d, ctx); count[c] = (count[c] || 0) + 1; }
+    for (const po of all) { dayAt(po.d).posts.push(po); const c = placeOf(po, ctx).city; count[c] = (count[c] || 0) + 1; }
     for (const m of index()) if (m.d && m.k === 'photo' && m.tag !== 'story' && !used.has(m.id)) dayAt(m.d).loose.push(m);   // the morning photos and the like
     const dates = Object.keys(days).sort().reverse(), fresh = all.filter((po) => isNewCard(po, st));
     const badgeDates = {};
@@ -676,6 +759,7 @@ window.Journal = (() => {
       catch (e) { b.textContent = label; if (e && e.name !== 'AbortError') alert((e && e.message) || 'Could not save the postcard.'); }
       setTimeout(() => { b.textContent = label; b.disabled = false; }, 3000);
     });
+    root.querySelectorAll('[data-place-post]').forEach((b) => b.onclick = () => pickPlace(b.dataset.placePost));
     root.querySelectorAll('[data-del-post]').forEach((b) => b.onclick = () => { if (confirm('Delete this postcard for everyone?')) deletePost(b.dataset.delPost).then(() => renderStory()); });
     root.querySelectorAll('[data-del-cmt]').forEach((b) => b.onclick = () => { const [postId, id] = b.dataset.delCmt.split('|'); if (confirm('Delete this reply for everyone?')) { const done = deleteComment(postId, id); refreshPanel(postId); done.then(() => renderStory()); } });
   }
@@ -713,7 +797,7 @@ window.Journal = (() => {
     wireViews(el); wirePanel(el);
     el.querySelectorAll('[data-new]').forEach((b) => b.onclick = () => openComposer({ mode: 'post', d: b.dataset.new }));
     el.querySelectorAll('[data-jump]').forEach((b) => b.onclick = () => jumpTo(b.dataset.jump));
-    el.querySelectorAll('[data-city]').forEach((b) => b.onclick = () => { const ctx = currentContext(), po = ordered().find((x) => cityOf(x.d, ctx) === b.dataset.city); if (po) jumpTo(po.id); });
+    el.querySelectorAll('[data-city]').forEach((b) => b.onclick = () => { const ctx = currentContext(), po = ordered().find((x) => placeOf(x, ctx).city === b.dataset.city); if (po) jumpTo(po.id); });
     const more = el.querySelector('#pc-more'); if (more) more.onclick = () => { J.limit += PAGE; renderStory(); };
     const other = el.querySelector('#pc-otherday'); if (other) other.onclick = pickDay;
     const os = el.querySelector('#orig-save');
@@ -765,7 +849,7 @@ window.Journal = (() => {
   }
   function cityStats(city) {
     const ctx = currentContext(), want = city === 'Townsville' ? ['Townsville', 'Home'] : [city], at = (d) => want.includes(cityOf(d, ctx));
-    const posts = Object.values(J.posts).filter((p) => p.d && at(p.d)).sort((a, b) => (a.d < b.d ? -1 : 1));
+    const posts = Object.values(J.posts).filter((p) => p.d && want.includes(placeOf(p, ctx).city)).sort((a, b) => (a.d < b.d ? -1 : 1));
     const pics = index().filter((m) => m.d && at(m.d)), photo = pics.find((m) => m.k === 'photo') || null;
     return { stories: posts.length, pictures: pics.length, firstDate: posts.length ? posts[0].d : (pics.length ? pics[0].d : null), photoId: photo ? photo.id : null };
   }
@@ -778,7 +862,7 @@ window.Journal = (() => {
     }
   }
 
-  return { init, warm, page, promptFor, index, storiesTileHtml, morningHtml, fill, thumb: pic, renderStory, openComposer, openDraw, openViewer, onLeave, addPhoto, addPhotos, downloadAll, refreshBadge, post, cityOf,
+  return { init, warm, page, promptFor, placeOf, placeAt, placesOn, index, storiesTileHtml, morningHtml, fill, thumb: pic, renderStory, openComposer, openDraw, openViewer, onLeave, addPhoto, addPhotos, downloadAll, refreshBadge, post, cityOf,
     media: (id) => J.media[id] || null, timeOf,
     book: () => ({ posts: ordered().slice().reverse(), cmts: J.cmts }),   // every postcard, oldest first, and the replies by postcard (book.js: the trip book)
     overlayOpen: () => !!J.overlay, overlayBack: () => (J.overlay ? J.overlay.back() : true), diag, scrollToDate, cityStats };

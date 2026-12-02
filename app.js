@@ -411,6 +411,55 @@ function currentContext(now) {
 }
 function nextMove() { return S.family.moves.find((m) => !moveDeparted(m)) || null; }   // the first one that has not left yet, by its own clock
 
+/* ------------------------------------------------------------------ the legs of the trip, by their own clocks (v61, 2 Dec 2026)
+   Andy, in Vancouver on the morning of the bus to Whistler: "the cards said whistler… This should be timed as per the
+   itinerary like the world map". A postcard asks where the family was when it was written (journal.js placeAt), so the
+   moves are read here once into legs with real instants. It is the reading globe.js makes for the globe (its legs()),
+   kept in this file as well because the old tablet has no globe. A move between two places in one city is not a leg. */
+const AIRPORT_CITY = { TSV: 'Townsville', BNE: 'Brisbane', CNS: 'Cairns', YVR: 'Vancouver', YYZ: 'Toronto', YTZ: 'Toronto', LGA: 'New York', JFK: 'New York', EWR: 'New York', YYC: 'Calgary', NRT: 'Tokyo', HND: 'Tokyo', NGO: 'Nagoya', YUL: 'Montréal' };
+const LEG_CITIES = ['Townsville', 'Brisbane', 'Cairns', 'Vancouver', 'Whistler', 'Toronto', 'New York', 'Montréal', 'Montreal', 'Calgary', 'Tokyo', 'Nagoya', 'Newark', 'Narita', 'Haneda'];
+const LEG_ALIAS = { Montreal: 'Montréal', Newark: 'New York', Narita: 'Tokyo', Haneda: 'Tokyo' };
+function moveCity(text) {                            // a move's frm or to → the city it means: the airport code first, then a name in it
+  const s = String(text || ''), code = s.match(/\(([A-Z]{3})\)/), low = s.toLowerCase();
+  const c = (code && AIRPORT_CITY[code[1]]) || LEG_CITIES.find((x) => low.includes(x.toLowerCase())) || null;
+  return LEG_ALIAS[c] || c;
+}
+function dateAt(tz, ms) {                            // the calendar date there at that instant (localDate answers for a previewed day; this never does)
+  const p = dtf('date', tz).formatToParts(new Date(ms)), g = (t) => p.find((x) => x.type === t).value;
+  return `${g('year')}-${g('month')}-${g('day')}`;
+}
+function wallMs(date, text, tz) {                    // "2026-12-30" and "14:45" (or "~14:45", "16:55 +1") on the clocks of tz → that instant; null when there is no time in it
+  const m = String(text || '').match(/(\d{1,2}):(\d{2})/);
+  if (!m || !/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return null;
+  const plus = +((String(text).match(/\+\s*(\d)/) || [0, 0])[1]), p = date.split('-').map(Number), wall = Date.UTC(p[0], p[1] - 1, p[2] + plus, +m[1], +m[2]);
+  let at = wall;
+  for (let i = 0; i < 2; i++) {                      // what the clocks there read at the guess, and how far that is from the time wanted; twice settles a clock change
+    const d = dateAt(tz, at).split('-').map(Number), t = dtf('time', tz).format(new Date(at)).split(':').map(Number);
+    at -= Date.UTC(d[0], d[1] - 1, d[2], t[0] % 24, t[1]) - wall;
+  }
+  return at;
+}
+let legMemo = null;                                  // read once per set of family data
+function tripLegs() {
+  const F = S.family;
+  if (legMemo && legMemo.F === F) return legMemo.L;
+  const L = [];
+  for (const m of ((F && F.moves) || [])) {
+    const from = moveCity(m.frm), to = moveCity(m.to);
+    if (!from || !to || from === to || !/^\d{4}-\d{2}-\d{2}$/.test(String(m.date || ''))) continue;
+    let dep = wallMs(m.date, m.depart, tzOf(from)), arr = wallMs(m.date, m.arrive, tzOf(to));
+    const timed = dep != null || arr != null;        // a move with no times in it moves nothing on the clock: its day keeps the day's place
+    if (dep == null && arr == null) dep = arr = wallMs(Quests.addDays(m.date, 1), '00:00', tzOf(from));   // no times at all: not gone until the day is over (as moveDeparted has it)
+    else if (dep == null) dep = arr;                 // only an arrival: there from then
+    else if (arr == null) arr = dep;                 // only a departure: gone, and there, from then
+    else if (arr <= dep) arr += 86400000;            // an arrival past midnight written without "+1"
+    L.push({ from, to, dep, arr, timed, date: m.date, mode: m.mode || '', air: moveGlyph(m.mode) === '✈️' });
+  }
+  L.sort((a, b) => a.dep - b.dep);
+  legMemo = { F, L };
+  return L;
+}
+
 /* ------------------------------------------------------------------ IndexedDB key store */
 let dbOpen = null;                                  // one connection, shared with media.js
 function idb() {

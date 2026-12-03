@@ -236,7 +236,7 @@ function tickDays(map, fromMs, toMs, tz, city, done) {                // between
 
 /* ---------------------------------------------------------------- caption, badges, popup */
 function captionHtml(ctx, family, r) {
-  const grand = Quests.isGrandDevice(), total = Quests.daysBetween(family.trip.start, family.trip.end) + 1, dayN = Quests.daysBetween(family.trip.start, ctx.date) + 1, nl = r.next;
+  const grand = Quests.isWatcher(), total = Quests.daysBetween(family.trip.start, family.trip.end) + 1, dayN = Quests.daysBetween(family.trip.start, ctx.date) + 1, nl = r.next;
   const km = (n) => n.toLocaleString('en-AU'), when = (ms) => (ms ? new Date(ms) : new Date());
   let big, sub;
   if (ctx.before) { big = `${Math.max(0, Quests.daysBetween(ctx.date, family.trip.start))} sleeps to go`; sub = `${r.L.length} legs and ${km(r.totalKm)} km, from ${HOME} and back`; }
@@ -254,7 +254,7 @@ function captionHtml(ctx, family, r) {
   return `<h1 class="h1">🌏 ${grand ? 'Where are they?' : 'Where are we?'}</h1><div class="card where-card"><div class="big">${esc(big)}</div><div class="small muted">${esc(sub)}</div>${next}</div>`;
 }
 function addBadges(map, r) {
-  const hereWord = Quests.isGrandDevice() ? 'They are here' : 'We are here';   // shown under the city the family is in (4 Nov 2026: cities sit close together, so the badge shouts)
+  const hereWord = Quests.isWatcher() ? 'They are here' : 'We are here';   // shown under the city the family is in (4 Nov 2026: cities sit close together, so the badge shouts)
   for (const c of r.cities) {
     const el = document.createElement('div');
     el.className = 'gb' + (c.visited ? ' seen' : '') + (c.now ? ' now' : ''); el.style.setProperty('--gc', c.col); el.dataset.city = c.city;
@@ -424,5 +424,6 @@ function leave() {
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden && G.map) refresh(); });   // back from the background: timers were asleep, so place everything by the clock now
 window.Globe = { enter, leave, refresh, routeData, whereNow, legs, arc, split, night, sunPos, isNight, instant, glyphOf, wordOf,
+  cityLL: (c) => (CITY_LL[c] ? CITY_LL[c].slice() : null),             // a town's place on the earth, for the one dot on a guest's map (app.js, v62)
   setClock: (ms) => { G.clock = ms || null; },                         // tests: pin the clock (ms since the epoch); null for the real one
   get map() { return G.map; }, get playing() { return G.playing; }, get idle() { return G.idle; } };

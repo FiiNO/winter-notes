@@ -236,15 +236,18 @@ window.Quests = (() => {
 
   /* ---------------------------------------------------------------- people and roles */
   function people() { return ((typeof S !== 'undefined' && S.family && S.family.trip && S.family.trip.people) || ['Andrew', 'Sarah', 'Vince', 'Drew']).slice(); }
-  const label = (p) => DISPLAY[p] || (p === GRANDS ? 'Grandma and Grandpa' : p);
+  const isGuestId = (p) => !!window.Guests && Guests.isId(p);                 // someone following along on a guest's phone (guests.js): never a player
+  const label = (p) => DISPLAY[p] || (p === GRANDS ? 'Grandma and Grandpa' : isGuestId(p) ? Guests.nameOf(p) : p);
   const isParent = (p) => !!DISPLAY[p];
   const parents = () => people().filter(isParent);
   const kids = () => people().filter((p) => !isParent(p));
-  const role = () => localStorage.getItem('deviceRole') || '';            // 'parent' | 'kids' | 'grand' (Grandma and Grandpa's phone, reads only; 2 Nov 2026) | '' (not chosen yet)
+  const isGuest = () => typeof S !== 'undefined' && !!S.guest;              // a follower's phone (v62): it opened the guest file, reads everything it is given and writes no fact here
+  const role = () => (isGuest() ? 'guest' : localStorage.getItem('deviceRole') || '');   // 'guest' | 'parent' | 'kids' | 'grand' (Grandma and Grandpa's phone, reads only; 2 Nov 2026) | '' (not chosen yet)
   const owner = () => localStorage.getItem('deviceOwner') || '';          // the parent a parent phone belongs to
   const isParentDevice = () => role() === 'parent';
   const isGrandDevice = () => role() === 'grand';
-  const visiblePlayers = () => (isParentDevice() ? people() : isGrandDevice() ? [GRANDS] : kids());
+  const isWatcher = () => isGrandDevice() || isGuest();                     // a phone that looks on: "they", not "we", and no writing of postcards
+  const visiblePlayers = () => (isParentDevice() || isGuest() ? people() : isGrandDevice() ? [GRANDS] : kids());   // a guest's scoreboard shows everyone
   function setRole(r, who) {
     localStorage.setItem('deviceRole', r); localStorage.setItem('deviceOwner', who || '');
     if (typeof applyRoleChrome === 'function') applyRoleChrome();
@@ -317,8 +320,9 @@ window.Quests = (() => {
     for (const f of older) if (f && f.t >= t) t = f.t + 1;
     return t;
   }
-  function put(st, key, v) { st.facts[key] = { v, t: stampAfter(st, key), d: st.device }; rev++; }
+  function put(st, key, v) { if (isGuest()) return; st.facts[key] = { v, t: stampAfter(st, key), d: st.device }; rev++; }   // a guest's phone writes no family fact, whatever was tapped (its own reactions and replies live in guests.js)
   function putWipe(st, name, covers) {  // a reset is stamped after every fact it resets, whichever clock wrote them
+    if (isGuest()) return;
     let t = Date.now();
     for (const [k, f] of Object.entries(st.facts)) if (f && f.t >= t && covers(k)) t = f.t + 1;
     st.facts[name] = { v: 1, t, d: st.device }; rev++;
@@ -341,7 +345,7 @@ window.Quests = (() => {
     for (const [k, f] of Object.entries(st.facts)) {
       if (k === 'wipe' || k === 'swipe') continue;
       /* stories outlive a quest reset (only the stories wipe takes them), and so do the faces people chose (15 Nov 2026) */
-      if (STORY_KEY.test(k) ? f.t >= sw : (f.t >= w || k.startsWith('avatar|') || k.startsWith('vdoc|'))) out[k] = f;   // nor does a quest reset touch the Vault's tickets (vaultdocs.js)
+      if (STORY_KEY.test(k) ? f.t >= sw : (f.t >= w || k.startsWith('avatar|') || k.startsWith('vdoc|') || k.startsWith('gblock|'))) out[k] = f;   // nor does a quest reset touch the Vault's tickets (vaultdocs.js)
     }
     effMemo = { st, rev, out };
     return out;
@@ -436,9 +440,11 @@ window.Quests = (() => {
   function face(p, cls) {
     const k = p + '|' + (cls || '');
     if (faceMemo[k]) return faceMemo[k];
+    if (isGuestId(p)) return (faceMemo[k] = `<span class="face${cls ? ' ' + cls : ''}">${Guests.faceOf(p)}</span>`);   // one of the faces this app offers (guests.js checks it against the list)
     const st = state(), av = p === GRANDS ? GRAND.map((g) => view(st, g).avatar).join('') : view(st, p).avatar;
     return (faceMemo[k] = `<span class="face${cls ? ' ' + cls : ''}">${av}</span>`);
   }
+  const forgetFaces = () => { faceMemo = {}; };                               // a guest's name or face arrived or changed
 
   /* ---------------------------------------------------------------- changes (every one is a fact) */
   const by = () => (isParentDevice() ? 'parent' : 'kid');
@@ -484,7 +490,7 @@ window.Quests = (() => {
     fx = null;
   }
   function checkLevelUp(st) {           // a visible player crossed a level line (own tick, a parent's ✓, a sync merge, a date-earned badge): the show
-    if (isGrandDevice()) return;        // Grandma and Grandpa collect stamp points too, but never level up
+    if (isWatcher()) return;        // Grandma and Grandpa collect stamp points too, but never level up
     st = st || state();
     st.lastLevel = st.lastLevel || {}; st.lastPts = st.lastPts || {};
     const eff = effective(st);
@@ -552,7 +558,7 @@ window.Quests = (() => {
     for (const [id, blob] of Object.entries(devices || {})) {
       if (id === st.device) continue;
       for (const [k, f] of Object.entries((blob && blob.facts) || {})) {
-        if (!f || typeof f.t !== 'number' || !/^(tick|food|ok|avatar|wipe|swipe|page|media|stamp|post|cmt|card|vdoc)\|?/.test(k)) continue;
+        if (!f || typeof f.t !== 'number' || !/^(tick|food|ok|avatar|wipe|swipe|page|media|stamp|post|cmt|card|vdoc|gblock)\|?/.test(k)) continue;   // gblock (v62): a parent took a guest's reply down, or blocked a guest's phone
         const cur = merged[k];
         if (!cur || f.t > cur.t || (f.t === cur.t && String(f.d || id) > String(cur.d))) { merged[k] = Object.assign({}, f, { d: f.d || id }); changed = true; }
       }
@@ -575,7 +581,7 @@ window.Quests = (() => {
     }
   }
   function celebrateApprovals(st) {      // on a kids' device: a ✓ arriving from a parent pops the points
-    if (isParentDevice()) return;
+    if (isParentDevice() || isGuest()) return;
     const eff = effective(st), fresh = [];
     let marked = false;
     for (const p of visiblePlayers()) for (const it of items(st, p, eff)) {
@@ -594,11 +600,25 @@ window.Quests = (() => {
     const sy = (S.family && S.family.trip && S.family.trip.sync) || {};
     const st = state();
     Sync.onStatus(() => { const el = $('#sync-line'); if (el) el.textContent = syncText(); });   // the line only: the header and the screens are redrawn by afterChange when facts actually change
-    Sync.start({ url: sy.url, token: sy.token, device: st.device, mine, apply: mergeRemote, meta: () => ({ role: role() || 'kids', name: deviceName() }), work: () => Promise.resolve(window.Media ? Media.flush() : null).then(() => (window.VaultDocs ? VaultDocs.sync() : null)) });
+    const apply = (devices, j) => { mergeRemote(devices); if (window.Guests) Guests.apply(j && j.guests, j); };   // the family's facts as ever; what the guests wrote goes to guests.js and never into the facts
+    if (isGuest()) {                    // a follower's phone: its pass, its own id, its own short list, and nothing to upload
+      Sync.start({ url: sy.url, pass: sy.pass, device: Guests.gdev(), mine: Guests.mine, apply, onEnded: () => { if (typeof guestEnded === 'function') guestEnded(); } });
+      return;
+    }
+    Sync.start({ url: sy.url, token: sy.token, device: st.device, mine, apply, meta: () => ({ role: role() || 'kids', name: deviceName() }), work: () => Promise.resolve(window.Media ? Media.flush() : null).then(() => (window.VaultDocs ? VaultDocs.sync() : null)) });
   }
   function syncText() {
     const s = Sync.status();
     const pend = () => { const n = window.Media ? Media.pendingCount() : 0; return n ? ` · ${n} picture${n === 1 ? '' : 's'} to upload` : ''; };
+    if (isGuest()) {                    // a follower's phone: when it last heard from the family
+      if (!s.enabled) return 'Not connected to the family in this build.';
+      if (s.error === 'offline') return 'Offline: new postcards arrive when back online.';
+      if (s.error) return 'Could not reach the family just now: ' + s.error;
+      if (s.busy) return 'Checking for news…';
+      if (!s.last) return 'Not checked yet.';
+      const gm = Math.round((Date.now() - s.last) / 60000);
+      return `Up to date · checked ${gm < 1 ? 'just now' : gm + ' min ago'}${s.dirty ? ' · your reply is waiting to send' : ''}`;
+    }
     if (!s.enabled) return 'Scores stay on this device: no sync address in this build.';
     if (s.error === 'offline') return 'Offline: scores sync when back online.' + (s.dirty ? ' Changes waiting.' : '') + pend();
     if (s.error) return 'Sync problem: ' + s.error;
@@ -795,7 +815,7 @@ window.Quests = (() => {
   const WINTER = /Whistler|Vancouver|Montréal|Toronto/;
   const previewSeen = {};
   function checkNewBadges(ctx) {
-    if (!S.family) return;
+    if (!S.family || isGuest()) return;   // a follower reads the scoreboard: no parties, and nothing marked seen
     const st = state(), seen = S.preview ? previewSeen : st.seen, grand = isGrandDevice();
     const players = grand ? [st.active] : visiblePlayers();
     const first = !grand && !st.seenAll;  // the first run of this rule on a device: what the other players already have is not news
@@ -855,7 +875,49 @@ window.Quests = (() => {
     const eff = effective(st);
     return `<div class="card approvals"><div class="h3 approvals-head"><span>⏳ Waiting for a parent (${pend.length})</span>${pend.length > 1 ? `<button class="qbtn yes all" data-ok-all aria-label="Approve all">✓ All ${pend.length}</button>` : ''}</div>` + pend.map((it) => `<div class="approve-row"><span class="qe">${it.e}</span><div class="qt"><div class="qn">${face(it.player)} ${esc(label(it.player))}: ${esc(it.title)}</div><div class="qp">${it.kind === 'card' ? 'to send from this phone' : it.pts + ' pts'} · ${esc(fmtDate(it.date))}</div></div><button class="qbtn yes" data-ok="${esc(it.key)}" aria-label="Approve">✓</button><button class="qbtn no" data-no="${esc(it.key)}" aria-label="Not this time">✗</button></div>`).join('') + `</div>`;
   }
+  /* ---- the scoreboard (v62, 3 Dec 2026; Andy: "a guest view of the quest page for guests and we should also have a tab to
+     view it in the main family app"). Everyone's points side by side, and under each name what they have done: the quests
+     that count, the foods, the stamps and badges earned. Reading only: there is no button on it that changes anything.
+     It is the second tab on the family's Quests, and the whole of Quests on a guest's phone. Nothing waiting for a
+     parent's ✓ shows here, and nothing still to come. */
+  const realDate = (d) => (/^\d{4}-\d\d-\d\d$/.test(String(d || '')) ? fmtDate(d) : '');
+  function boardHtml(st, ctx) {
+    const eff = effective(st), order = people();
+    const rows = order.map((p) => { const pl = view(st, p, eff), pts = points(pl); return { p, pl, pts, lv: level(pts) }; }).sort((a, b) => b.pts - a.pts || order.indexOf(a.p) - order.indexOf(b.p));
+    const top = rows.length ? rows[0].pts : 0;
+    let rank = 0, prev = null, html = `<div class="board">`;
+    rows.forEach((r, i) => {
+      if (r.pts !== prev) { rank = i + 1; prev = r.pts; }
+      const medal = r.pts > 0 && rank <= 3 ? ['🥇', '🥈', '🥉'][rank - 1] : String(rank);
+      const byQ = {};
+      for (const it of r.pl.items) if (it.counted && it.kind === 'tick') { const g = byQ[it.id] || (byQ[it.id] = { it, n: 0, last: '' }); g.n++; if (String(it.date) > g.last) g.last = String(it.date); }
+      const quests = Object.keys(byQ).map((k) => byQ[k]).sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : 0));
+      const foods = r.pl.items.filter((it) => it.counted && it.kind === 'food');
+      const got = badges(r.pl, ctx).filter((b) => b.earned), stickers = got.filter((b) => b.kind === 'stamp').concat(got.filter((b) => b.kind !== 'stamp'));
+      html += `<details class="card brow" data-board="${esc(r.p)}"><summary><span class="brank">${medal}</span>${face(r.p, 'av')}<span class="bname"><b>${esc(label(r.p))}</b><span class="small muted">${r.lv.emoji} ${esc(r.lv.name)}</span></span><span class="bpts">${r.pts}<small> pts</small></span></summary>` +
+        `<div class="bar"><i style="width:${top ? Math.round((r.pts / top) * 100) : 0}%"></i></div>` +
+        `<div class="h3">✅ Quests done <span class="chip">${quests.reduce((n, g) => n + g.n, 0)}</span></div>` +
+        (quests.length ? `<ul class="list blist">${quests.map((g) => `<li><span class="qe">${g.it.e}</span><span class="bq">${esc(g.it.title)}${g.n > 1 ? ` <span class="muted">× ${g.n}</span>` : ''}</span><span class="muted small bwhen">${g.it.pts * g.n} pts${realDate(g.last) ? ' · ' + esc(realDate(g.last)) : ''}</span></li>`).join('')}</ul>` : `<p class="small muted">None yet.</p>`) +
+        (foods.length ? `<div class="h3">🍽️ New foods tried <span class="chip">${foods.length}</span></div><ul class="list blist">${foods.map((it) => `<li><span class="qe">🍽️</span><span class="bq">${esc(it.what || 'Something new')}</span><span class="muted small bwhen">${esc(realDate(it.date))}</span></li>`).join('')}</ul>` : '') +
+        (stickers.length ? `<div class="h3">📘 Stamps and badges <span class="chip">${stickers.length}</span></div><div class="bbadges">${stickers.map((b) => `<span class="sticker">${b.e} ${esc(b.t)}</span>`).join('')}</div>` : '') +
+        `</details>`;
+    });
+    return html + `</div>`;
+  }
+  function renderBoard(el, head) {       // head: what sits above it (the family's tabs, or a guest's title)
+    const ctx = currentContext(), st = state();
+    const open = [...el.querySelectorAll('details.brow[open]')].map((d) => d.dataset.board), had = !!el.querySelector('.board');
+    el.innerHTML = head + `<p class="small muted">${isGuest() ? 'The family\'s quest scores, as they stand. Tap a name to see what they have done.' : 'Everyone\'s points side by side. Tap a name to see what they have done. Nothing here can be changed.'}</p>` + boardHtml(st, ctx) + `<p class="tiny muted" id="sync-line">${esc(syncText())}</p>`;
+    const rows = [...el.querySelectorAll('details.brow')];
+    if (had) rows.forEach((d) => { if (open.includes(d.dataset.board)) d.open = true; });   // a list the reader opened stays open across a sync
+    else if (rows[0]) rows[0].open = true;                                                 // the first visit: the leader's list is open
+  }
+  const tabsHtml = (tab) => `<div class="row qtabs" role="tablist"><button class="pill${tab === 'board' ? '' : ' active'}" data-qtab="quests" role="tab" aria-selected="${tab !== 'board'}">🎯 Quests</button><button class="pill${tab === 'board' ? ' active' : ''}" data-qtab="board" role="tab" aria-selected="${tab === 'board'}">🏆 Scoreboard</button></div>`;
+  function wireTabs(el) { el.querySelectorAll('[data-qtab]').forEach((b) => b.onclick = () => { S.questTab = b.dataset.qtab; el.innerHTML = ''; renderQuests(); window.scrollTo(0, 0); }); }
   function renderQuests() {
+    const el0 = $('#screen-quests');
+    if (isGuest()) return renderBoard(el0, `<h1 class="h1">🏆 Quests</h1>`);
+    if (S.questTab === 'board') { renderBoard(el0, `<h1 class="h1">🏆 Quests</h1>` + tabsHtml('board')); wireTabs(el0); return; }
     const ctx = currentContext(), st = state(), player = st.active, eff = effective(st), pl = view(st, player, eff);
     const pts = points(pl), lv = level(pts);
     const places = [...citiesForDay(ctx)].filter((c) => c !== 'home');
@@ -864,7 +926,7 @@ window.Quests = (() => {
     const todays = avail.filter((q) => q.where !== 'any').concat(avail.filter((q) => q.where === 'any' && q.kind === 'travel'));
     const dailies = avail.filter((q) => q.daily);
     const helpers = avail.filter((q) => q.where === 'any' && !q.daily && q.kind !== 'travel');
-    let html = `<h1 class="h1">🏆 Quests</h1>`;
+    let html = `<h1 class="h1">🏆 Quests</h1>` + tabsHtml('quests');
     if (!role()) html += roleCard();
     html += approvalsCard(st);
     html += playerChips(st, ctx);
@@ -899,6 +961,7 @@ window.Quests = (() => {
     el.innerHTML = html;
     if (open.length) el.querySelectorAll('details').forEach((d) => { if (open.includes(d.dataset.d)) d.open = true; });
     wire(el, ctx, player);
+    wireTabs(el);
     applyFx(el);
   }
   function levelCard(player, lv, line) {   // the face, the level and a line of numbers over the progress bar (Quests and Passport)
@@ -998,6 +1061,10 @@ window.Quests = (() => {
       }, 70);
     };
   }
+  const avatarList = () => AVATARS;
+  function avatarPickHtml(cur) {        // the same faces the family picks from, for a guest's own name (guests.js)
+    return AVATAR_GROUPS.map(([name, list]) => [name, list.filter(emojiOk)]).filter((g) => g[1].length).map(([name, list]) => `<h3 class="h3 avhead">${esc(name)}</h3><div class="avgrid">${list.map((a) => `<button type="button" class="avpick${a === cur ? ' active' : ''}" data-pick="${a}" aria-label="${a}">${a}</button>`).join('')}</div>`).join('');
+  }
   let lastTop = null;                   // [player, points] the header pill last showed, for the count-up
   function refreshTop() {
     faceMemo = {};
@@ -1018,6 +1085,6 @@ window.Quests = (() => {
 
   return { QUESTS, CITY_EMOJI, CITY_KEY, CITIES, dayCity, daysBetween, state, reload, label, setActive, complete, undo, addFood, approve, approveAll, badges,
     checkNewBadges, checkLevelUp, renderQuests, renderPassport, settingsCard, wireSettings, refreshTop, celebrate, reset, startSync, mergeRemote, mine,
-    role, setRole, isParentDevice, isGrandDevice, roleCard, wireRole, pendingAll, view, points, LEVELS, level, face, glyph, setFact, getFact, factsByPrefix, onFacts, visiblePlayers, addDays, syncText,
+    role, setRole, isParentDevice, isGrandDevice, isGuest, isWatcher, forgetFaces, avatarList, avatarPickHtml, roleCard, wireRole, pendingAll, view, points, LEVELS, level, face, glyph, setFact, getFact, factsByPrefix, onFacts, visiblePlayers, addDays, syncText,
     arrivals, stampCity, stampsReady, wipeStories, storiesWipedAt: () => swipeT(state()), cardStatus, cardStatuses, requestCard, approveCard };
 })();

@@ -10,7 +10,7 @@
    direct; on the kids' device "Ask Mum and Dad to send it" writes a `card|<postId>` fact that waits in the parents'
    approvals card, and the parent's ✓ opens the share sheet on the parent's phone (quests.js hands that ✓ to
    sendApproved). Sending pays no points: the `postcard` quest is ticked when the card is written (journal.js addPost).
-   Loaded after journal.js and before app.js; uses Journal.post/cityOf/media/timeOf, Media.url/ensure, Quests.*, and app.js
+   Loaded after journal.js and before app.js; uses Journal.post/placeOf/media/timeOf, Media.url/ensure, Quests.*, and app.js
    helpers at call time only. Nothing here may name a venue the kids must not read about: the pictures are of skylines,
    mountains and towers only. The lettering comes from fonts/ (open licences, fonts/LICENSE.txt), never from the network. */
 'use strict';
@@ -271,15 +271,16 @@ window.Postcard = (() => {
     return `<div class="pc-top"><div class="pc-title"><span class="pc-hello">${esc(th.hello)}</span><span class="pc-name f-${th.font}" style="font-size:${th.size}em">${esc(th.name)}</span>${seal}</div><div class="pc-post">${stampSvg(th.key)}${postmarkSvg(th, date, dayLine, id)}</div></div>`;
   }
   function signHtml(po) { return `Love, ${esc(Quests.label(po.p))} ${Quests.face(po.p)}${MOOD[po.mood] ? `<span class="pc-mood">${MOOD[po.mood]}</span>` : ''}`; }
-  function footHtml(po, th, city, ctx) {
-    const km = kmFromHome(th), when = po.legacy || !po.t ? '' : Journal.timeOf(po, ctx);   // the place is on the card twice already (the name, the postmark): the foot says when, and how far from home; near home it says where
-    return `<div class="pc-foot">${km ? '' : `<span>${esc(th.key === 'home' || th.key === 'air' || th.key === 'world' ? placeOf(city) : th.name + ', ' + th.land)}</span>`}<span>${esc(fmtDate(po.d))}${when ? ' · ' + esc(when) : ''}</span>${km ? `<span>${km.toLocaleString('en-AU')} km from home</span>` : ''}</div>`;
+  function footHtml(po, th, place, ctx) {
+    const city = place.city, km = kmFromHome(th), when = po.legacy || !po.t ? '' : Journal.timeOf(po, ctx);   // the place is on the card twice already (the name, the postmark): the foot says when, and how far from home; near home it says where
+    const last = place.way ? `<span>${moveGlyph(place.mode)} on the way to ${esc(place.way)}</span>` : (km ? `<span>${km.toLocaleString('en-AU')} km from home</span>` : '');   // written on the bus, the train or the plane (v61): where it was heading
+    return `<div class="pc-foot">${km ? '' : `<span>${esc(th.key === 'home' || th.key === 'air' || th.key === 'world' ? placeOf(city) : th.name + ', ' + th.land)}</span>`}<span>${esc(fmtDate(po.d))}${when ? ' · ' + esc(when) : ''}</span>${last}</div>`;
   }
   function styleOf(th, p) { return `--paper:${th.paper};--acc:${th.acc};--acc2:${th.acc2};--ink:${th.ink};--tape:${th.tape};--hand:var(--hand-${handOf(p)})`; }
   function cardHtml(po, o) {
     o = o || {};
     ensureSprite();
-    const ctx = o.ctx || currentContext(), city = Journal.cityOf(po.d, ctx), th = themeOf(city);
+    const ctx = o.ctx || currentContext(), place = Journal.placeOf(po, ctx), city = place.city, th = themeOf(city);
     const media = o.media || po.media || [];
     const to = toOf(po);                                              // in the composer the name is a box to type in: the dashed line and the pencil say so
     let msg = o.edit ? `<div class="pc-dear">Dear <label class="pc-to"><span class="sz" id="c-to-sz">${esc(to)}</span><input id="c-to" type="text" size="1" maxlength="40" value="${esc(to)}" placeholder="${esc(TO)}" autocomplete="off" autocapitalize="words" spellcheck="false" aria-label="Who the postcard is to"><i class="pc-to-pen" aria-hidden="true">✏️</i></label>,</div>`
@@ -288,7 +289,7 @@ window.Postcard = (() => {
     else msg += `${po.q ? `<div class="pc-q">${esc(po.q)}</div>` : ''}${po.text ? `<div class="pc-text">${esc(po.text)}</div>` : ''}`;
     msg += `<div class="pc-sign" id="${o.edit ? 'c-sign' : ''}">${signHtml(po)}</div>`;
     return `<div class="pc-paper th-${th.key} hw${handOf(po.p)}${o.edit ? ' edit' : ''}" style="${styleOf(th, po.p)}">${o.isNew ? '<span class="pc-new">New!</span>' : ''}<div class="pc-in">${headHtml(th, po.d, po.id)}` +
-      `${o.edit ? `<div id="c-photos">${photosHtml(media, th, po.id || 'draft', { edit: true })}</div>` : photosHtml(media, th, po.id, { group: 'post:' + po.id })}<div class="pc-msg">${msg}</div>${footHtml(po, th, city, ctx)}</div></div>`;
+      `${o.edit ? `<div id="c-photos">${photosHtml(media, th, po.id || 'draft', { edit: true })}</div>` : photosHtml(media, th, po.id, { group: 'post:' + po.id })}<div class="pc-msg">${msg}</div>${footHtml(po, th, place, ctx)}</div></div>`;
   }
   /* The header of a card is drawn in units of its own width (--u), so the lettering, the stamp and the postmark keep
      their proportions from a small phone to a tablet. Called after cards are put on the page and when the page changes size. */
@@ -367,7 +368,7 @@ window.Postcard = (() => {
     g.stroke(); g.restore();
   }
   async function render(po, pickId, opts) {
-    const ctx = currentContext(), city = Journal.cityOf(po.d, ctx), th = themeOf(city), hand = handOf(po.p);
+    const ctx = currentContext(), place = Journal.placeOf(po, ctx), city = place.city, th = themeOf(city), hand = handOf(po.p);
     const list = (po.media || []).filter((m) => !Journal.media || Journal.media(m.id)).slice(0, 6).map(info), imgs = [];
     let missing = false;
     for (const m of list) {
@@ -423,7 +424,7 @@ window.Postcard = (() => {
     g.fillText(`Love, ${Quests.label(po.p)}${MOOD[po.mood] ? ' ' + MOOD[po.mood] : ''}`, colX, Math.min(Math.max(y + lh * 0.5, top + fs * 3), H - pad - 96));
     const km = kmFromHome(th);
     g.font = `bold 38px ${SANS}`; g.fillStyle = th.acc2;
-    g.fillText(`${(th.key === 'home' || th.key === 'air' || th.key === 'world' ? placeOf(city) : th.name + ', ' + th.land).toUpperCase()}  ·  ${fmtDate(po.d).toUpperCase()}${km ? '  ·  ' + km.toLocaleString('en-AU') + ' KM FROM HOME' : ''}`, colX, H - pad - 24, colW);
+    g.fillText(`${(th.key === 'home' || th.key === 'air' || th.key === 'world' ? placeOf(city) : th.name + ', ' + th.land).toUpperCase()}  ·  ${fmtDate(po.d).toUpperCase()}${place.way ? '  ·  ON THE WAY TO ' + place.way.toUpperCase() : (km ? '  ·  ' + km.toLocaleString('en-AU') + ' KM FROM HOME' : '')}`, colX, H - pad - 24, colW);
     const blob = await new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error('Could not draw the postcard.'))), 'image/jpeg', sc < 1 ? 0.82 : 0.9));
     cv.width = cv.height = 0;
     return { blob, missing };
@@ -476,7 +477,7 @@ window.Postcard = (() => {
 
   /* ---------------------------------------------------------------- sending a card out of the app as a picture (a modal) */
   async function openPreview(id) {
-    if (Quests.isGrandDevice()) return;                                               // Grandma and Grandpa never send cards or ask Mum and Dad (3 Nov 2026)
+    if (Quests.isWatcher()) return;                                                   // Grandma and Grandpa never send cards or ask Mum and Dad (3 Nov 2026); nor does a guest
     const po = Journal.post(id); if (!po) return;
     releaseUrls();
     openModal(`<h2 class="h2">📤 Send this postcard</h2><p class="small muted">The postcard as a picture, for Mail or WhatsApp, or to print (6 × 4 inches).</p><div class="pc-preview" id="pc-preview"><p class="muted">Drawing the postcard…</p></div>`);

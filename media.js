@@ -300,7 +300,7 @@ window.Media = (() => {
     if (!ep.enabled || !navigator.onLine) { M.last.down = ep.enabled ? 'offline' : 'sync off'; return null; }
     await gate();
     try {
-      const r = await fetch(`${ep.url}/m/${ep.room}/${oid}`);
+      const r = await fetch(`${ep.media}/${oid}`);        // a guest's phone reads through its pass (sync.js endpoint)
       M.last.down = `${oid.slice(-6)} → ${r.status}`;
       if (!r.ok) return null;
       const ct = await r.arrayBuffer();
@@ -337,7 +337,7 @@ window.Media = (() => {
   async function flush() {
     if (M.flushing || !M.enabled || !navigator.onLine || Date.now() < M.backoffUntil) return;
     const ep = Sync.endpoint();
-    if (!ep.enabled) return;
+    if (!ep.enabled || ep.guest) return;             // a guest's phone has nothing to send: it never adds a picture, and its pass could not send one
     M.flushing = true;
     try {
       const all = await dbFacts();

@@ -72,9 +72,7 @@ import json
 import secrets
 import sys
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 
 if len(sys.argv) < 2 or sys.argv[1].startswith('-'):
     print(__doc__.split('\n\n')[1])
@@ -85,21 +83,47 @@ ORIGIN = 'https://example.invalid'
 results = []
 
 
+_URL = urllib.parse.urlsplit(BASE)
+_CONN = [None]
+
+
+def _connect():
+    cls = http.client.HTTPSConnection if _URL.scheme == 'https' else http.client.HTTPConnection
+    _CONN[0] = cls(_URL.netloc, timeout=30)
+    return _CONN[0]
+
+
 def call(method, path, body=None, raw=None, headers=None):
-    """-> (status, parsed JSON or None, bytes, headers). A refusal is an answer, not an error."""
+    """-> (status, parsed JSON or None, bytes, headers). A refusal is an answer, not an error.
+
+    Every request goes over ONE kept-alive connection (3 Dec 2026). A relay on a network of many locations may carry a
+    change (a pass registered, paused or ended; a guest blocked) from one location to the next in up to a minute; a new
+    connection per request can land on another location within milliseconds of the change and read the old state, which
+    is the network's delay and not a fault of the relay. One connection reaches one location. If it drops it is opened
+    again, once per request.
+    The User-Agent is named: some hosts refuse a script's default one before the relay ever sees the request."""
     data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
-    h = {'Origin': ORIGIN}
+    h = {'Origin': ORIGIN, 'User-Agent': 'winter-notes-tools/1'}
     if data is not None:
         h['Content-Type'] = 'application/octet-stream' if raw is not None else 'application/json'
     h.update(headers or {})
-    req = urllib.request.Request(BASE + path, data=data, method=method, headers=h)
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            status, got, hdrs = r.status, r.read(), dict(r.headers)
-    except urllib.error.HTTPError as e:
-        status, got, hdrs = e.code, e.read(), dict(e.headers)
-    except (urllib.error.URLError, http.client.HTTPException, OSError) as e:     # no answer at all: status 0, and the check that asked fails
-        status, got, hdrs = 0, b'', {'x-error': str(e)}
+    target = (_URL.path.rstrip('/') + path) or '/'
+    status, got, hdrs = 0, b'', {}
+    for attempt in (1, 2):
+        try:
+            conn = _CONN[0] or _connect()
+            conn.request(method, target, body=data, headers=h)
+            r = conn.getresponse()
+            status, got, hdrs = r.status, r.read(), dict(r.getheaders())
+            break
+        except (http.client.HTTPException, OSError) as e:                        # the connection went away: open it again, once. No answer at all: status 0, and the check that asked fails
+            status, got, hdrs = 0, b'', {'x-error': str(e)}
+            try:
+                if _CONN[0]:
+                    _CONN[0].close()
+            except OSError:
+                pass
+            _CONN[0] = None
     try:
         parsed = json.loads(got.decode()) if got else None
     except (ValueError, UnicodeDecodeError):

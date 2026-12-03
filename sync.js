@@ -9,12 +9,18 @@
    {url}/gr/{pass}, the room cut down by the relay to what a guest may see, and sends only its own short list of
    reactions, replies and names to {url}/gr/{pass}/{its id}; pictures come from {url}/gm/{pass}/{id}, reading only.
    A family phone's answer now also carries what the guests wrote ("guests") and the passes ("passes"); both go to
-   `apply` beside the devices. */
+   `apply` beside the devices.
+
+   v63 (3 Dec 2026): a guest's phone is sparing with the relay, which allows a pass only so many guest writes a day and
+   pays for every read. It asks every ten minutes while open, not five; coming to the front asks at most once a minute;
+   it sends only when its list differs from the one the relay last took (guests.js pending/sign/sent), where it used to
+   send its list at every start; and it gathers twenty seconds of taps into one send, sent at once if the app is put
+   away. A family phone is untouched by all of this. */
 'use strict';
 window.Sync = (() => {
   const C = { url: '', room: '', device: '', mine: null, apply: null, meta: null, work: null, onStatus: null, stamp: '',
     timer: null, pushTimer: null, dirty: false, busy: false, last: null, error: null, enabled: false, devices: 0, started: false,
-    pass: '', guest: false, listed: false, holdUntil: 0, onEnded: null };
+    pass: '', guest: false, listed: false, holdUntil: 0, onEnded: null, pending: null, sign: null, sent: null, asked: 0 };
 
   async function sha256hex(s) {
     const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
@@ -24,17 +30,23 @@ window.Sync = (() => {
     C.url = String(cfg.url || '').trim().replace(/\/+$/, '');
     C.device = cfg.device; C.mine = cfg.mine; C.apply = cfg.apply; C.meta = cfg.meta || (() => ({})); C.work = cfg.work || null;
     C.guest = !!cfg.pass && !cfg.token; C.onEnded = cfg.onEnded || null;
+    C.pending = cfg.pending || null; C.sign = cfg.sign || null; C.sent = cfg.sent || null;
     if (!C.url || !(cfg.token || cfg.pass)) { C.enabled = false; note(); return; }
     if (C.guest) { C.pass = /^[0-9a-f]{64}$/.test(cfg.pass) ? cfg.pass : ''; C.room = ''; if (!C.pass || !C.device) { C.enabled = false; note(); return; } }
     else C.room = await sha256hex(cfg.token);
     C.enabled = true;
     if (!C.started) {
       C.started = true;
-      C.timer = setInterval(() => { if (!document.hidden) sync(); }, C.guest ? 300000 : 90000);   // a follower's phone asks every five minutes while it is open, and whenever it comes to the front
-      document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
+      C.timer = setInterval(() => { if (!document.hidden) sync(); }, C.guest ? 600000 : 90000);   // a follower's phone asks every ten minutes while it is open, and when it comes to the front
+      document.addEventListener('visibilitychange', () => {
+        if (!C.guest) { if (!document.hidden) sync(); return; }
+        const unsent = C.dirty && !held();                                  // something to send, and allowed to send it
+        if (document.hidden) { if (unsent) { clearTimeout(C.pushTimer); sync(); } return; }   // put away with something unsent: it goes now, not at the next opening
+        if (unsent || Date.now() - C.asked > 60000) sync();                 // flicking between apps does not ask the relay each time
+      });
       window.addEventListener('online', () => sync());
     }
-    C.dirty = true;                                 // first run: make sure our facts are up there
+    C.dirty = C.guest && C.pending ? !!C.pending() : true;   // first run: make sure our facts are up there. A guest's phone knows whether the relay already has its list, and sends only if not
     await sync();
   }
   /* a request that gives up after 25 s (15 Nov 2026): one that hung, on hotel Wi-Fi with no internet behind it, held the
@@ -59,8 +71,10 @@ window.Sync = (() => {
     if (j.same) return;                             // the Worker saw our stamp: nothing changed
     const devices = j.devices || {};
     C.devices = Object.keys(devices).length;
-    if (C.guest) C.listed = !!(j.guests && j.guests[C.device]);
-    else if (C.device && !devices[C.device]) C.dirty = true;   // the room does not list us (new room, or a lost index entry): push again
+    if (C.guest) {
+      C.listed = !!(j.guests && j.guests[C.device]);
+      if (C.pending && C.pending((j.guests && j.guests[C.device]) || null)) C.dirty = true;   // the relay shows something other than what this phone last sent
+    } else if (C.device && !devices[C.device]) C.dirty = true;   // the room does not list us (new room, or a lost index entry): push again
     C.apply(devices, j);                            // j: what the guests wrote and the passes (a family phone), or the guests and whether they may write (a guest's)
     C.stamp = j.v || '';                            // remembered only once the merge is done: a merge that failed is asked for again, not answered "same"
   }
@@ -80,17 +94,19 @@ window.Sync = (() => {
   async function pushGuest() {
     const facts = C.mine();
     if (facts === null || Date.now() < C.holdUntil) { C.dirty = true; return; }
-    if (!Object.keys(facts).length && !C.listed) return;
+    const sig = C.sign ? C.sign(facts) : '';        // of the list as it is sent: a tap made while the request is on its way is not counted as sent
+    if (!Object.keys(facts).length && !C.listed) { if (C.sent) C.sent(sig); return; }
     const r = await request(`${C.url}/gr/${C.pass}/${C.device}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ facts }) });
-    if (!r.ok) { C.holdUntil = Date.now() + 600000; C.dirty = true; C.stamp = ''; return; }   // refused, whatever the reason (paused, blocked, too many, or this phone's clock runs ahead): reading goes on
+    if (!r.ok) { C.holdUntil = Date.now() + (r.status === 429 ? 1800000 : 600000); C.dirty = true; C.stamp = ''; return; }   // refused, whatever the reason (paused, blocked, or this phone's clock runs ahead): ten minutes, and reading goes on. Too many for now (429): half an hour
+    if (C.sent) C.sent(sig);
     C.stamp = '';
   }
+  const held = () => C.guest && (Date.now() < C.holdUntil || C.mine() === null);   // a guest who may not write just now: reading goes on
   async function sync() {
     if (!C.enabled || C.busy) return;
     if (!navigator.onLine) { C.error = 'offline'; note(); return; }
-    C.busy = true; note();
+    C.busy = true; C.asked = Date.now(); note();
     try {
-      const held = () => C.guest && (Date.now() < C.holdUntil || C.mine() === null);   // a guest who may not write just now: reading goes on
       if (C.dirty && !held()) await push();
       await pull();
       if (C.dirty && !held()) await push();         // something changed while we were pulling
@@ -101,7 +117,7 @@ window.Sync = (() => {
   }
   function touch() {                                // a local fact changed: push soon (debounced)
     if (!C.enabled) return;
-    C.dirty = true; clearTimeout(C.pushTimer); C.pushTimer = setTimeout(sync, 2500); note();
+    C.dirty = true; clearTimeout(C.pushTimer); C.pushTimer = setTimeout(sync, C.guest ? 20000 : 2500); note();   // a guest's taps are gathered for twenty seconds: one send for a run of reactions
   }
   function poke() {                                 // something to upload, no fact changed yet: sync soon, no push of facts
     if (!C.enabled) return;

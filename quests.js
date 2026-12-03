@@ -602,7 +602,7 @@ window.Quests = (() => {
     Sync.onStatus(() => { const el = $('#sync-line'); if (el) el.textContent = syncText(); });   // the line only: the header and the screens are redrawn by afterChange when facts actually change
     const apply = (devices, j) => { mergeRemote(devices); if (window.Guests) Guests.apply(j && j.guests, j); };   // the family's facts as ever; what the guests wrote goes to guests.js and never into the facts
     if (isGuest()) {                    // a follower's phone: its pass, its own id, its own short list, and nothing to upload
-      Sync.start({ url: sy.url, pass: sy.pass, device: Guests.gdev(), mine: Guests.mine, apply, onEnded: () => { if (typeof guestEnded === 'function') guestEnded(); } });
+      Sync.start({ url: sy.url, pass: sy.pass, device: Guests.gdev(), mine: Guests.mine, pending: Guests.pending, sign: Guests.sign, sent: Guests.sent, apply, onEnded: () => { if (typeof guestEnded === 'function') guestEnded(); } });
       return;
     }
     Sync.start({ url: sy.url, token: sy.token, device: st.device, mine, apply, meta: () => ({ role: role() || 'kids', name: deviceName() }), work: () => Promise.resolve(window.Media ? Media.flush() : null).then(() => (window.VaultDocs ? VaultDocs.sync() : null)) });

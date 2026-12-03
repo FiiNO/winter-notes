@@ -86,11 +86,12 @@ window.TripBook = (() => {
         }
         const cm = (cmts[po.id] || []).filter((c) => !c.seen).slice().sort((a, b) => (a.t || 0) - (b.t || 0));
         const hearts = cm.filter((c) => !c.media && isEmojiOnly(c.text)), said = cm.filter((c) => hearts.indexOf(c) < 0);
+        const who = (c) => Quests.label(c.p) + (c.guest ? ' (guest)' : '');   // v62: a follower's name never stands in the book as if it were one of the family
         if (cm.length) {
           put('<div class="replies">');
-          if (hearts.length) put(`<div class="r hearts">${hearts.map((c) => esc(c.text.trim())).join(' ')} <span style="font-size:13px;color:#5F6B7A">${esc([...new Set(hearts.map((c) => Quests.label(c.p)))].join(', '))}</span></div>`);
+          if (hearts.length) put(`<div class="r hearts">${hearts.map((c) => esc(c.text.trim())).join(' ')} <span style="font-size:13px;color:#5F6B7A">${esc([...new Set(hearts.map(who))].join(', '))}</span></div>`);
           for (const c of said) {
-            put(`<div class="r"><b>${esc(Quests.label(c.p))}:</b>${nl(c.text || '')}`);
+            put(`<div class="r"><b>${esc(who(c))}:</b>${nl(c.text || '')}`);
             if (c.media) { const u = await picture(c.media.id, c.media.k === 'drawing' ? 'drawing' : 'photo'); if (u) put(new Blob([`<img alt="" src="`, u, `">`])); tick(); }
             put('</div>');
           }

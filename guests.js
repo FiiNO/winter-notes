@@ -25,8 +25,10 @@ window.Guests = (() => {
   const GDEV = new RegExp('^' + DEV + '$'), UID = new RegExp('^(' + DEV + ')-([a-z0-9]{1,8})$');
   const CMT = new RegExp('^cmt\\|([^|]{1,80})\\|(' + DEV + ')-([a-z0-9]{1,24})$'), USER = new RegExp('^guser\\|(' + DEV + ')-([a-z0-9]{1,8})$');
   const MAX_TEXT = 280, MAX_NAME = 24, MAX_FACTS = 300, MAX_DOC = 65536, MAX_VALUE = 2048, MAX_DEVICES = 100, MAX_USERS = 8;
+  const MAX_KNOWN = 24;                    // people one phone is known by on a family phone, past and present (the phone itself allows MAX_USERS at a time)
+  const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029\ufeff]/g;   // marks that turn the reading direction round: a name must not scramble the line it stands in, or its "guest" tag
   const OWN_KEY = 'follow:v1', SNAP_KEY = 'guests:snap';
-  const G = { on: false, snap: {}, passes: {}, write: true, own: null, users: {}, cmts: [], cache: {}, listeners: [], saving: null, loaded: false, told: {} };
+  const G = { on: false, snap: {}, passes: {}, fresh: false, write: true, own: null, users: {}, cmts: [], cache: {}, listeners: [], saving: null, loaded: false, told: {} };
 
   const rnd = (n) => { const a = crypto.getRandomValues(new Uint8Array(n)), abc = 'abcdefghijklmnopqrstuvwxyz0123456789'; let s = ''; for (let i = 0; i < n; i++) s += abc[a[i] % 36]; return s; };
   const changed = (why) => { if (window.Quests && Quests.forgetFaces) Quests.forgetFaces(); for (const fn of G.listeners) { try { fn(why); } catch (e) { /* a listener's own problem */ } } };
@@ -65,6 +67,7 @@ window.Guests = (() => {
     if (extra.passes && typeof extra.passes === 'object') {
       const p = {}; for (const k of Object.keys(extra.passes)) if (/^[0-9a-f]{64}$/.test(k)) p[k] = { write: !(extra.passes[k] && extra.passes[k].write === false) };
       if (JSON.stringify(p) !== JSON.stringify(G.passes)) { G.passes = p; touched = true; }
+      G.fresh = true;                                                      // from the relay, just now: the kept list may name a pass that has since been ended
     }
     if (G.on && typeof extra.write === 'boolean' && extra.write !== G.write) { G.write = extra.write; touched = true; }
     if (touched) changed('remote');
@@ -87,7 +90,7 @@ window.Guests = (() => {
   }
 
   /* ---------------------------------------------------------------- reading: names, faces, reactions and replies */
-  const cleanName = (s) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_NAME);
+  const cleanName = (s) => String(s == null ? '' : s).replace(BIDI, '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_NAME);
   function cleanFace(a) { const list = window.Quests && Quests.avatarList ? Quests.avatarList() : []; return list.indexOf(a) >= 0 ? a : '🙂'; }
   function sources() {                     // [phone id, its facts]: on a guest phone its own list comes from the phone itself, the newest there is
     const out = [], me = G.own ? G.own.gdev : '';
@@ -102,23 +105,26 @@ window.Guests = (() => {
     for (const k of Object.keys(fs)) { const id = k.slice(7), v = fs[k].v; if (!v || !v.on) continue; if (GDEV.test(id)) devs[id] = true; else ids[id] = true; }
     return { devs, ids };
   }
+  const sig = (v) => { try { return JSON.stringify(v); } catch (e) { return ''; } };
   async function warm() {                  // journal.js warm(): open what is new, keep what is not
     const users = {}, cmts = [], seen = {};
     await Promise.all(sources().map(([gdev, facts]) => Promise.all(Object.keys(facts).map(async (k) => {
-      const f = facts[k], c = G.cache[k];
-      let v = c && c.t === f.t ? c.v : undefined;
-      if (v === undefined) { v = window.Media && Media.enabled ? await Media.open(f.v, k) : null; G.cache[k] = { t: f.t, v }; }
+      const f = facts[k], c = G.cache[k], s = sig(f.v);
+      let v = c && c.t === f.t && c.s === s ? c.v : undefined;            // the same sealed value as last time, not merely the same time: the sender picks the time
+      if (v === undefined) { v = window.Media && Media.enabled ? await Media.open(f.v, k) : null; G.cache[k] = { t: f.t, s, v }; }
       seen[k] = 1;
       if (!v || typeof v !== 'object') return;
       const mu = USER.exec(k);
       if (mu) { users[mu[1] + '-' + mu[2]] = { name: cleanName(v.name) || 'Guest', avatar: cleanFace(v.avatar), off: !!v.off, gdev }; return; }
       const mc = CMT.exec(k); if (!mc || !v.on) return;
-      const text = String(v.text == null ? '' : v.text).trim().slice(0, MAX_TEXT), p = String(v.p || '');
+      const text = String(v.text == null ? '' : v.text).replace(BIDI, '').trim().slice(0, MAX_TEXT), p = String(v.p || '');
       if (!text || devOf(p) !== gdev) return;                             // words or an emoji, by someone on that very phone; never a picture
       cmts.push({ id: mc[2] + '-' + mc[3], postId: mc[1], p, t: Math.min(+v.t || f.t, f.t), text, media: null, _t: f.t, _d: gdev, guest: true });
     }))));
     for (const k of Object.keys(G.cache)) if (!seen[k]) delete G.cache[k];
-    G.users = users; G.cmts = cmts;
+    const per = {};                                                       // a phone is known by MAX_KNOWN names at most, and only someone it has named can have written
+    for (const u of Object.keys(users).sort()) { const d = users[u].gdev; per[d] = (per[d] || 0) + 1; if (per[d] > MAX_KNOWN) delete users[u]; }
+    G.users = users; G.cmts = cmts.filter((c) => !!users[c.p]);
     if (window.Quests && Quests.forgetFaces) Quests.forgetFaces();
     return comments();
   }
@@ -139,16 +145,28 @@ window.Guests = (() => {
     const r = await fetch(`${ep.url}/g/${ep.room}/${path}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error('The relay said ' + r.status + '.');
   }
-  const livePasses = () => Object.keys(G.passes);
+  const knownPasses = () => Object.keys(G.passes);                        // for showing: as last heard, kept through a restart
+  const livePasses = () => (G.fresh ? Object.keys(G.passes) : []);        // for telling the relay something: only as the relay listed them in this session (a kept list may name an ended pass, and writing to it could open it again)
   function hideComment(c) {                // one reply or reaction, off every screen (a parent's 🗑️)
     if (!c || !c.guest || !Quests.isParentDevice()) return;
     Quests.setFact('gblock|' + c.id, { on: 1 });
   }
+  function tell(gdev, on) {                // the relay refuses that phone's writes, or takes them again
+    const known = G.snap[gdev] && G.snap[gdev].pass, list = known ? [known] : livePasses();
+    if (!list.length) return Promise.reject(new Error('The relay has not been reached yet.'));
+    return Promise.all(list.map((p) => relay(`${p}/block/${gdev}`, { on: !!on })));
+  }
   function blockDevice(gdev, on) {         // everything from one guest phone, and nothing more from it; `on` false lets it back
     if (!GDEV.test(gdev) || !Quests.isParentDevice()) return Promise.resolve();
-    Quests.setFact('gblock|' + gdev, { on: on ? 1 : 0 });
-    const known = G.snap[gdev] && G.snap[gdev].pass, list = known ? [known] : livePasses();
-    return Promise.all(list.map((p) => relay(`${p}/block/${gdev}`, { on: !!on }).catch(() => { /* asked again after the next sync (retryBlocks) */ }))).then(() => { if (window.Sync) Sync.sync(); });
+    const after = () => { if (window.Sync) Sync.sync(); };
+    if (on) {                              // hidden on every phone at once, online or not; the relay is told now, or after a later sync (retryBlocks)
+      Quests.setFact('gblock|' + gdev, { on: 1 });
+      G.told[gdev] = 1;
+      return tell(gdev, true).then(after, () => { delete G.told[gdev]; after(); });
+    }
+    /* Let back in: the relay first. The family's mark comes off only when the relay has agreed; taken off before, the
+       phone would look let in on every screen while the relay went on refusing what it sends. A failure reaches the caller. */
+    return tell(gdev, false).then(() => { Quests.setFact('gblock|' + gdev, { on: 0 }); delete G.told[gdev]; after(); });
   }
   function retryBlocks() {                 // a blocked phone the relay still lists: the relay has not heard (the parent was offline). Parent phones tell it again.
     if (G.on || !window.Quests || !Quests.isParentDevice || !Quests.isParentDevice() || !relayOn()) return;
@@ -159,18 +177,19 @@ window.Guests = (() => {
       relay(`${G.snap[gdev].pass}/block/${gdev}`, { on: true }).catch(() => { delete G.told[gdev]; });
     }
   }
-  const paused = () => { const l = livePasses(); return l.length > 0 && l.every((p) => G.passes[p].write === false); };
+  const paused = () => { const l = knownPasses(); return l.length > 0 && l.every((p) => G.passes[p].write === false); };
   function pause(on) {                     // every guest reads on; none can react or reply until it is lifted
     if (!Quests.isParentDevice()) return Promise.reject(new Error('Only on Mum or Dad\'s phone.'));
+    if (!G.fresh) return Promise.reject(new Error('The relay has not been reached yet.'));
     const l = livePasses();
     if (!l.length) return Promise.reject(new Error('No guest pass is registered with the relay yet.'));
     return Promise.all(l.map((p) => relay(p, { on: true, write: !on }))).then(() => { for (const p of l) G.passes[p].write = !on; changed('pause'); if (window.Sync) Sync.sync(); });
   }
   function summary() {                     // for the parents' card in Settings
-    const b = blocks(), phones = Object.keys(G.snap).filter((d) => !b.devs[d]);
+    const b = blocks(), phones = Object.keys(G.snap).filter((d) => !b.devs[d] && Object.keys(G.snap[d].facts).length > 0);   // a phone that took everything back is not counted
     const people = Object.keys(G.users).filter((u) => !G.users[u].off && !b.devs[G.users[u].gdev]).map((u) => G.users[u].name);
     const blocked = Object.keys(b.devs).map((d) => ({ gdev: d, names: Object.keys(G.users).filter((u) => G.users[u].gdev === d).map((u) => G.users[u].name) }));
-    return { phones: phones.length, people, blocked, passes: livePasses().length, paused: paused(), replies: comments().length };
+    return { phones: phones.length, people, blocked, passes: knownPasses().length, paused: paused(), replies: comments().length };
   }
 
   /* ---------------------------------------------------------------- a guest phone: its people, and what they wrote */
@@ -202,7 +221,7 @@ window.Guests = (() => {
     if (JSON.stringify(sealed).length > MAX_VALUE) throw new Error('That is too long to send.');
     if (!room(key, sealed)) throw new Error('This phone has sent as many reactions and replies as it can. Take one of yours back to make room.');
     G.own.facts[key] = { v: sealed, t, d: G.own.gdev };
-    G.cache[key] = { t, v: obj };
+    G.cache[key] = { t, s: sig(sealed), v: obj };
     saveOwn(); if (window.Sync) Sync.touch();
   }
   async function saveUser(u, name, avatar, off) {   // u: an id to change, or null for a new person

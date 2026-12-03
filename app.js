@@ -644,11 +644,12 @@ async function startGuest(invite) {
   const key = await kvGet('key:follow');
   if (key) {
     if (env === undefined) return unlockMode('closed', 'Could not reach the guest view just now. Check the internet and open the app again.');
-    if (env) {
-      try { const d = await decryptWith(key, env); if (!d || d.guest !== 1) throw new Error('not a guest file'); S.family = guestData(d); S.guest = true; stripJoin(); return enterApp(); }
-      catch (e) { /* sealed again with a new invitation: this phone's key no longer opens it */ }
-    }
-    return guestEnded();
+    if (!env) return unlockMode('closed', 'Guest access is closed just now. Open the app again later.');   // the site has no guest file at this moment (between two builds, say): nothing on this phone is cleared for that
+    let d = null;
+    try { d = await decryptWith(key, env); if (!d || d.guest !== 1) d = null; } catch (e) { d = null; }
+    if (!d) return guestEnded();                     // sealed again with a new invitation: this phone's key no longer opens it
+    S.family = guestData(d); S.guest = true; stripJoin();
+    return enterApp();
   }
   const ended = takeEndedNote();
   if (env === undefined) return unlockMode('closed', 'Could not reach the guest view just now. Check the internet and open the link again.');
@@ -1517,7 +1518,7 @@ function lockVault() {
   if (S.screen === 'vault') renderVault();
   Tickets.lock();                                    // the ticket pack opens with the same key, so it closes with it too
   renderStays();                                     // inline PINs disappear again
-  if (window.DossierMap) window.DossierMap.setVaultFeatures([]);
+  if (window.DossierMap && !S.guest) window.DossierMap.setVaultFeatures([]);   // (a guest's map keeps its one dot there: guestDot)
 }
 /* choosing a file to add (vaultdocs.js) sends the app to the background for a moment: the Vault stays open for that, up to three minutes */
 document.addEventListener('visibilitychange', () => { if (document.hidden && !(S.vaultHold && Date.now() - S.vaultHold < 180000)) lockVault(); });
@@ -1636,7 +1637,7 @@ function wireGuestsCard(root, redraw) {
   const say = (e) => { const m = $('#guest-msg'); if (m) { m.textContent = 'That did not go through: ' + ((e && e.message) || e) + ' Try again when online.'; m.classList.remove('hidden'); } };
   const pz = root.querySelector('#opt-guest-pause');
   if (pz) pz.onclick = () => { pz.disabled = true; Guests.pause(pz.getAttribute('aria-checked') !== 'true').then(redraw, (e) => { pz.disabled = false; say(e); }); };
-  root.querySelectorAll('[data-gunblock]').forEach((b) => b.onclick = () => { b.disabled = true; Guests.blockDevice(b.dataset.gunblock, false).then(redraw, say); });
+  root.querySelectorAll('[data-gunblock]').forEach((b) => b.onclick = () => { b.disabled = true; Guests.blockDevice(b.dataset.gunblock, false).then(redraw, (e) => { b.disabled = false; say(e); }); });
 }
 function renderSettings() {
   if (S.guest) return renderGuestSettings();

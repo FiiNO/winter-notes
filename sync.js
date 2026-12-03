@@ -53,6 +53,7 @@ window.Sync = (() => {
       if (C.onEnded) { try { C.onEnded(); } catch (e) { /* the app's own problem */ } }
       throw new Error('guest access has ended');
     }
+    if (C.guest && r.status === 404) throw new Error('guest access is not open');
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const j = await r.json();
     if (j.same) return;                             // the Worker saw our stamp: nothing changed
@@ -74,15 +75,14 @@ window.Sync = (() => {
     } catch (e) { C.dirty = true; throw e; }
   }
   /* A guest's phone sends its whole short list (guests.js mine). Nothing to say and not listed by the relay: nothing is
-     sent, so a phone that only reads never takes one of the pass's places. Refused (paused, blocked, too many): it waits
-     ten minutes before asking again; what was written stays on the phone. */
+     sent, so a phone that only reads never takes one of the pass's places. Refused (paused, blocked, too many, a clock that
+     runs ahead): it waits ten minutes before asking again; what was written stays on the phone, and reading goes on. */
   async function pushGuest() {
     const facts = C.mine();
     if (facts === null || Date.now() < C.holdUntil) { C.dirty = true; return; }
     if (!Object.keys(facts).length && !C.listed) return;
     const r = await request(`${C.url}/gr/${C.pass}/${C.device}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ facts }) });
-    if (r.status === 403 || r.status === 429) { C.holdUntil = Date.now() + 600000; C.dirty = true; C.stamp = ''; return; }
-    if (!r.ok) throw new Error('HTTP ' + r.status);
+    if (!r.ok) { C.holdUntil = Date.now() + 600000; C.dirty = true; C.stamp = ''; return; }   // refused, whatever the reason (paused, blocked, too many, or this phone's clock runs ahead): reading goes on
     C.stamp = '';
   }
   async function sync() {

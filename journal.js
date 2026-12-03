@@ -30,6 +30,7 @@ window.Journal = (() => {
   const SIZES = [6, 14, 28];
   const EMOJI = ['😀', '😂', '🤩', '😍', '😎', '🥳', '😴', '🥶', '🤯', '😱', '😋', '🤔', '❤️', '🎉', '👍', '🙌', '🔥', '⭐', '🍣', '🍜', '🍕', '🍦', '🍩', '⛷️', '🏂', '⛄', '❄️', '🗼', '🗽', '🏒', '🚄', '✈️', '🐻', '🦌', '🦖'];
   const QUICK = ['❤️', '😂', '🤩', '👍', '🎉'];
+  const GUEST_PER_CARD = 60;                 // guests' reactions and replies drawn under one postcard, the newest (v62)
   const MAX_TEXT = 500, MAX_MEDIA = 6;
   const PAGE = 8;                                                      // postcards on the board before "Show older postcards"
   const J = { pages: {}, posts: {}, cmts: {}, seen: {}, media: {}, cache: {}, warmed: false, warming: null, again: false, observer: null, watcher: null, viewer: null, overlay: null, draft: null, dirty: false, vv: null, error: null,
@@ -78,7 +79,7 @@ window.Journal = (() => {
       try {
         if (!Media.enabled) { J.warmed = true; return; }
         const pf = Quests.factsByPrefix('page|'), mf = Quests.factsByPrefix('media|'), sf = Quests.factsByPrefix('post|'), cf = Quests.factsByPrefix('cmt|');
-        const pages = {}, media = {}, posts = {}, cmts = {}, seen = {};
+        const pages = {}, media = {}, posts = Object.create(null), cmts = Object.create(null), seen = Object.create(null);   // no prototype: a post id is a key here, and a guest can send any id it likes ("__proto__")
         await Promise.all(Object.entries(pf).map(async ([k, f]) => {
           const v = await openCached(k, f); if (!v) return;
           const parts = k.split('|'), pk = pkey(parts[1], parts[2]);
@@ -101,8 +102,6 @@ window.Journal = (() => {
           if (v.seen) { const l = (seen[parts[1]] = seen[parts[1]] || []); if (!l.includes(v.p)) l.push(v.p); return; }   // "this card has been on our screen": a mark, not a reply
           (cmts[parts[1]] = cmts[parts[1]] || []).push(Object.assign({ id: parts[2], postId: parts[1], _t: f.t, _d: f.d || '' }, v));
         }));
-        if (window.Guests) for (const c of await Guests.warm()) (cmts[c.postId] = cmts[c.postId] || []).push(Object.assign({}, c));   // what the guests wrote: never facts of ours, checked line by line in guests.js
-        for (const list of Object.values(cmts)) list.sort((a, b) => (a.t || 0) - (b.t || 0));
         // the pages written before there was a board: read-only postcards, so nothing already written is lost
         for (const [pk, pg] of Object.entries(pages)) {
           if (!(pg.mood || pg.text || pg.photo || pg.draw)) continue;
@@ -110,6 +109,15 @@ window.Journal = (() => {
           const list = []; if (pg.photo) list.push({ id: pg.photo, k: 'photo' }); if (pg.draw) list.push({ id: pg.draw, k: 'drawing' });
           posts[id] = { id, p, d, t: (tf && tf.t) || Date.parse(d + 'T12:00:00Z'), text: pg.text || '', mood: pg.mood || '', q: pg.q || '', media: list, legacy: true, _t: 0, _d: '' };
         }
+        /* What the guests wrote: never facts of ours, checked line by line in guests.js. Only under a postcard that is
+           really here, never dated before it, and no more than GUEST_PER_CARD of them on one card (the newest): a guest's
+           phone, or a script holding the pass, cannot bury a card or the screen. */
+        if (window.Guests) {
+          const extra = Object.create(null);
+          for (const c of await Guests.warm()) { const po = posts[c.postId]; if (!po) continue; (extra[c.postId] = extra[c.postId] || []).push(Object.assign({}, c, { t: Math.max(+c.t || 0, +po.t || 0) })); }
+          for (const postId of Object.keys(extra)) { const l = extra[postId].sort((a, b) => b._t - a._t).slice(0, GUEST_PER_CARD); cmts[postId] = (cmts[postId] || []).concat(l); }
+        }
+        for (const list of Object.values(cmts)) list.sort((a, b) => (a.t || 0) - (b.t || 0));
         for (const r of await Media.pendingList()) if (!media[r.id] && !gone.has(r.id)) media[r.id] = { id: r.id, k: r.k, p: r.p, d: r.d, tag: r.tag || '', n: r.n, w: r.w, h: r.h, t: r.at, local: true };
         // a postcard can arrive before its pictures are uploaded: a stub lets the thumbnail and the viewer try to fetch them
         if (gone.size && !composerOpen()) await unpin(gone, posts, cmts, pages);   // a parent's phone: a picture deleted before v62 comes off the card that still names it
@@ -248,8 +256,12 @@ window.Journal = (() => {
   function canDelete(x, st) {            // no bin on Grandma and Grandpa's phone (3 Nov 2026); a second tap on ❤️ still takes their ❤️ back
     if (x.legacy || Quests.isGrandDevice()) return false;
     if (guestHere()) return !!x.guest && x._d === Guests.gdev();          // a guest's phone: only what that very phone wrote, never anything of the family's
-    return x._d === st.device || Quests.isParentDevice();                  // for a guest's reply on Mum or Dad's phone the bin opens moderate()
+    return x._d === st.device || (!!x.od && x.od === st.device) || Quests.isParentDevice();   // for a guest's reply on Mum or Dad's phone the bin opens moderate()
   }
+  /* A card that another device writes again (Mum or Dad change its place, or take a deleted picture off it) would become
+     that device's, and its writer's own tablet would lose the bin and the place button on it. The first device is kept
+     in the card ("od"); phones on an older build ignore it. */
+  function keepWriter(v, po) { const st = Quests.state(), first = po.od || po._d; if (first && first !== st.device) v.od = first; else delete v.od; }
   const madeAt = (po) => Math.min(po._t, po.t || po._t);                  // when a card was written: a later touch-up (its place, a picture taken off) does not make it new again
   function unseenCount(st) {             // postcards and replies from another device since this device last looked at the board
     const seen = +(localStorage.getItem('storiesSeen') || 0), dev = myDevice(st); let n = 0;
@@ -310,6 +322,7 @@ window.Journal = (() => {
   async function setPlace(id, c) {
     const po = J.posts[id]; if (!po || po.legacy || !Quests.CITY_KEY[c] || placeOf(po).city === c) return;
     const v = Object.assign({}, po); delete v.id; delete v._t; delete v._d; delete v.c;
+    keepWriter(v, po);
     if (placeAt(po.d, po.t).city !== c) v.c = c;                           // picked back onto the timetable's own answer: nothing to carry
     J.posts[id] = Object.assign({ id, _t: po._t, _d: po._d }, v);
     await putSealed('post|' + id, v);
@@ -355,6 +368,7 @@ window.Journal = (() => {
         continue;
       }
       const v = Object.assign({}, po); delete v.id; delete v._t; delete v._d;
+      keepWriter(v, po);
       v.media = po.media.filter((m) => !gone.has(m.id)); po.media = v.media;
       await putSealed('post|' + po.id, v); n++;
     }
@@ -741,8 +755,11 @@ window.Journal = (() => {
     return Object.values(J.posts).filter((po) => po.d).sort((a, b) => (a.d === b.d ? (b.t || 0) - (a.t || 0) : (a.d < b.d ? 1 : -1)));
   }
   function panelHtml(po, st, ro, cards) {
-    const cm = J.cmts[po.id] || [], reacts = cm.filter((c) => !c.media && isEmojiOnly(c.text)), replies = cm.filter((c) => !reacts.includes(c)), by = {};
-    for (const r of reacts) { const e = r.text.trim(); (by[e] = by[e] || []).push(r); }
+    const cm = J.cmts[po.id] || [], fam = {}, by = {};
+    for (const c of cm) if (!c.guest && !c.media && isEmojiOnly(c.text)) fam[c.text.trim()] = true;
+    const reacts = cm.filter((c) => !c.media && isEmojiOnly(c.text) && (!c.guest || QUICK.includes(c.text.trim()) || fam[c.text.trim()] === true));   // a guest's emoji is a reaction only on a button the card already has (the five, or one the family added); anything else of theirs is a reply
+    const replies = cm.filter((c) => !reacts.includes(c));
+    for (const r of reacts) { const e = r.text.trim(), l = (by[e] = by[e] || []); if (!l.some((x) => x.p === r.p)) l.push(r); }   // one person, one count under an emoji
     const emojis = QUICK.concat(Object.keys(by).filter((e) => !QUICK.includes(e)));
     const who0 = me(st), parent = Quests.isParentDevice(), shut = guestHere() && !Guests.canWrite();   // shut: a guest's phone while the family has paused replies, or blocked it
     let h = `<div class="pc-panel"><div class="pc-rx">` + emojis.map((e) => {

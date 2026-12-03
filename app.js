@@ -21,7 +21,7 @@ window.addEventListener('error', (e) => logErr((e.message || 'error') + ' @ ' + 
 window.addEventListener('unhandledrejection', (e) => logErr('promise: ' + ((e.reason && (e.reason.message || e.reason.stack)) || e.reason)));
 const POLICE_NUMBER = { CA: '911', US: '911', JP: '110', AU: '000' };
 
-const S = { family: null, vault: null, screen: 'home', vaultTimer: null, pendingPassphraseFor: null, preview: localStorage.getItem('previewDate') || null,
+const S = { family: null, vault: null, guest: false, screen: 'home', vaultTimer: null, pendingPassphraseFor: null, preview: localStorage.getItem('previewDate') || null,
   setupOpen: false };                                 // Grandma and Grandpa's phone (3 Nov 2026): Settings → Set-up (role, PIN-less opening, forget) is open after the device PIN, until Settings is left
 /* ------------------------------------------------------------------ home-screen install (6 Nov 2026)
    Grandma and Grandpa's Nokia C02 (Android 12 Go) would not add the app from Chrome's menu. Chrome tells a page when it
@@ -286,7 +286,9 @@ const Nav = {
   },
 };
 
+const GUEST_SCREENS = ['home', 'map', 'quests', 'story', 'book', 'days', 'moves', 'stays', 'where', 'settings'];   // v62: everything a guest's phone can open; the rest of the app is not drawn there at all
 function show(screen, fromHistory) {
+  if (S.guest && GUEST_SCREENS.indexOf(screen) < 0) screen = 'home';
   if (!fromHistory && S.screen !== screen) Nav.push('screen', screen);
   if (S.screen !== screen && window.Journal) Journal.onLeave(S.screen);
   if (S.screen === 'where' && screen !== 'where' && window.Globe) Globe.leave();   // frees the globe's WebGL map
@@ -312,7 +314,7 @@ function show(screen, fromHistory) {
   if (screen === 'tickets') Tickets.render();
   if (screen === 'settings') renderSettings();
   if (screen === 'story') Journal.renderStory();
-  if (screen === 'map') mountMap();
+  if (screen === 'map') { mountMap(); if (S.guest && S.mapMounted) guestDot(); }
   if (screen === 'where' && window.Globe) Globe.enter(currentContext(), S.family);
   if (window.DossierMap) window.DossierMap.setVisible(screen === 'map');
 }
@@ -524,7 +526,8 @@ async function checkPin(edition, pin) {
   return `wrong:${PIN_MAX_TRIES - rec.tries}`;
 }
 async function forgetDevice() {
-  for (const k of ['key:family', 'key:vault', 'pin:family', 'pin:vault', 'guest:env']) await kvDel(k);
+  for (const k of ['key:family', 'key:vault', 'pin:family', 'pin:vault', 'guest:env', 'key:follow']) await kvDel(k);
+  if (window.Guests) await Guests.forget();           // what the guests wrote, as this phone last heard it
   if (window.VaultDocs) await VaultDocs.forget();     // the sealed tickets and their key
   try { await Media.wipeAll(); } catch (e) { /* no media store yet */ }   // everything, the full-size originals too: their key leaves with the device
   localStorage.clear();
@@ -558,14 +561,22 @@ function forgetQuestion() {                          // says what would be lost 
 }
 
 /* ------------------------------------------------------------------ unlock flow (family) */
-const ui = { sub: $('#unlock-sub'), fpp: $('#form-passphrase'), fset: $('#form-setpin'), fpin: $('#form-pin'), err: $('#unlock-error') };
-function unlockMode(mode, msg) {
-  [ui.fpp, ui.fset, ui.fpin].forEach((f) => f.classList.add('hidden'));
+const ui = { sub: $('#unlock-sub'), fpp: $('#form-passphrase'), fset: $('#form-setpin'), fpin: $('#form-pin'), fguest: $('#form-guest'), err: $('#unlock-error'), alt: $('#unlock-alt'), sw: $('#unlock-switch') };
+function unlockMode(mode, msg) {                     // 'passphrase' | 'setpin' | 'pin' | 'guest' (the guest door) | 'closed' (a message only)
+  [ui.fpp, ui.fset, ui.fpin, ui.fguest].forEach((f) => f.classList.add('hidden'));
   ui.err.classList.add('hidden');
   if (mode === 'passphrase') ui.fpp.classList.remove('hidden');
   if (mode === 'setpin') ui.fset.classList.remove('hidden');
   if (mode === 'pin') { ui.fpin.classList.remove('hidden'); setTimeout(() => $('#pin').focus(), 50); }
+  if (mode === 'guest') { ui.fguest.classList.remove('hidden'); setTimeout(() => { try { (S.joinInvite ? $('#gpin') : $('#gcode')).focus(); } catch (e) { /* no keyboard yet */ } }, 50); }
+  const other = mode === 'passphrase' ? 'guest' : (mode === 'guest' || mode === 'closed') ? 'family' : '';   // the small link under the form: the other door
+  ui.alt.classList.toggle('hidden', !other);
+  ui.sw.dataset.to = other;
+  ui.sw.textContent = other === 'guest' ? 'Following along as a guest? Enter a guest code' : 'One of the family? Use the family passphrase';
   ui.sub.textContent = msg || '';
+  const door = mode === 'guest' || mode === 'closed';                       // the guest door: no SOS or points button above it, and it does not say "Family"
+  document.documentElement.classList.toggle('guest-door', door);
+  const ed = $('#top-edition'); if (ed) ed.textContent = door ? 'Guest' : 'Family';
 }
 function unlockError(msg) { ui.err.textContent = msg; ui.err.classList.remove('hidden'); }
 
@@ -574,11 +585,83 @@ function unlockError(msg) { ui.err.textContent = msg; ui.err.classList.remove('h
    ('guest:env', localStorage.edition = 'guest'). A phone that opened one starts again as a new phone: everything it
    kept is cleared and it asks for the family passphrase like any other. */
 async function wipeLocal() {                         // forgetDevice without the reload
-  for (const k of ['key:family', 'key:vault', 'pin:family', 'pin:vault', 'guest:env']) await kvDel(k);
+  for (const k of ['key:family', 'key:vault', 'pin:family', 'pin:vault', 'guest:env', 'key:follow']) await kvDel(k);
+  if (window.Guests) await Guests.forget();
   if (window.VaultDocs) await VaultDocs.forget();
   try { await Media.wipeAll(); } catch (e) { /* no media store yet */ }
   localStorage.clear();
   S.preview = null; Quests.reload();
+}
+/* ------------------------------------------------------------------ the guest door (v62, 3 Dec 2026)
+   Andy: "Let build a guest login. This is for friends and family to follow along." A guest is sent a link that ends in
+   #join=<invite> and is told the guest PIN. The two together ("follow:<invite>:<pin>") open follow.enc, a small sealed
+   file of its own made by build.py from what the kids' tablet already shows: the days, moves and stays, with no
+   address, phone number, booking, ticket or Vault in it. The key is kept on the phone, so it opens without the PIN
+   from then on. A guest's phone never sees family.enc's key, the room of the sync relay, or the Vault.
+   A phone that already holds the family's key ignores a guest link. The code can also be typed on the first screen
+   (an iPhone's Home Screen icon starts without the link). Until follow.enc is on the site the door says "not open yet".
+   When the family ends guest access (the relay answers 410, or follow.enc has been sealed again with a new invitation)
+   the phone clears what it kept and returns to the first screen. */
+const JOIN_ABC = 'abcdefghjkmnpqrstvwxyz23456789';
+function cleanInvite(v) { const c = String(v || '').toLowerCase().replace(/[^a-z0-9]/g, ''); return c.length === 20 && c.split('').every((ch) => JOIN_ABC.indexOf(ch) >= 0) ? c : ''; }
+function readJoin() { const m = /[#&]join=([^&]*)/.exec(location.hash || ''); if (!m) return ''; let v = m[1]; try { v = decodeURIComponent(v); } catch (e) { /* as written */ } return cleanInvite(v); }
+function stripJoin() { try { if (/join=/.test(location.hash)) history.replaceState(history.state, '', location.pathname + location.search); } catch (e) { /* the link stays in the bar */ } }
+async function loadFollow() {                         // → the sealed guest file; null: the site has none (the door is closed). Throws when the site could not be asked.
+  const r = await fetch('./follow.enc');
+  if (r.status === 404 || r.status === 410) return null;
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+/* What a guest's phone keeps of the guest file: these fields by name and no others, whatever the file holds (build.py
+   already leaves the rest out; this is the second lock). Everything the screens expect to find is there, empty. */
+function guestData(d) {
+  const str = (v) => String(v == null ? '' : v), take = (list, keys) => (Array.isArray(list) ? list : []).filter((x) => x && typeof x === 'object').map((x) => { const o = {}; for (const k of keys) o[k] = str(x[k]); return o; });
+  const t = (d && d.trip) || {}, sy = t.sync || {};
+  return { guest: 1,
+    trip: { start: str(t.start), end: str(t.end), people: Array.isArray(t.people) && t.people.length ? t.people.map(str) : undefined, sync: { url: str(sy.url), pass: str(sy.pass), media: sy.media } },
+    days: take(d.days, ['date', 'label', 'where', 'sleep', 'plan', 'travel', 'heads_up']),
+    moves: take(d.moves, ['date', 'label', 'carrier', 'frm', 'to', 'depart', 'arrive', 'mode', 'status']),
+    stays: take(d.stays, ['n', 'city', 'property', 'nights', 'checkin_date', 'checkin_from', 'checkout_date', 'checkout_by']),
+    events: take(d.events, ['date', 'time', 'event', 'venue']),
+    transfers: [], taxi_cards: [], phrases: [], gates: [], protocols: {}, emergency: {}, journal: {}, overlay: { type: 'FeatureCollection', features: [] } };
+}
+function guestDoor(invite, msg) {
+  S.joinInvite = cleanInvite(invite);
+  $('#guest-code-row').classList.toggle('hidden', !!S.joinInvite);
+  unlockMode('guest', msg || (S.joinInvite ? 'You are invited to follow along. The guest PIN, please.' : 'Following along as a guest'));
+}
+function takeEndedNote() { let was = false; try { was = sessionStorage.getItem('guestEnded') === '1'; sessionStorage.removeItem('guestEnded'); } catch (e) { was = false; } return was; }
+async function guestEnded() {                         // the family ended guest access: nothing of it stays on this phone
+  try { sessionStorage.setItem('guestEnded', '1'); } catch (e) { /* the first screen then says less */ }
+  try { await kvDel('key:follow'); if (window.Guests) await Guests.forget(); await Media.wipeAll(); } catch (e) { /* what could be cleared has been */ }
+  try { localStorage.clear(); } catch (e) { /* blocked */ }
+  location.reload();
+}
+async function startGuest(invite) {
+  let env;
+  try { env = await loadFollow(); } catch (e) { env = undefined; }
+  S.followEnv = env || null;
+  const key = await kvGet('key:follow');
+  if (key) {
+    if (env === undefined) return unlockMode('closed', 'Could not reach the guest view just now. Check the internet and open the app again.');
+    if (env) {
+      try { const d = await decryptWith(key, env); if (!d || d.guest !== 1) throw new Error('not a guest file'); S.family = guestData(d); S.guest = true; stripJoin(); return enterApp(); }
+      catch (e) { /* sealed again with a new invitation: this phone's key no longer opens it */ }
+    }
+    return guestEnded();
+  }
+  const ended = takeEndedNote();
+  if (env === undefined) return unlockMode('closed', 'Could not reach the guest view just now. Check the internet and open the link again.');
+  if (!env) return unlockMode('closed', ended ? 'Guest access has ended. Thank you for following along.' : 'Guest access is not open yet. The family will say when it is.');
+  guestDoor(invite, ended ? 'Guest access with the old invitation has ended. A new link and PIN from the family open it again.' : '');
+}
+async function start() {
+  if (localStorage.getItem('edition') === 'guest') return startFamily();   // the copy of 21 Nov: startFamily clears it
+  const join = readJoin();
+  let fam = null, fol = null;
+  try { fam = await kvGet('key:family'); fol = await kvGet('key:follow'); } catch (e) { /* no key store: the family screen says so */ }
+  if (!fam && (fol || join)) return startGuest(join);                     // a phone that holds the family's key stays a family phone, whatever link it is given
+  return startFamily();
 }
 async function startFamily() {
   const wasGuest = localStorage.getItem('edition') === 'guest';
@@ -591,8 +674,12 @@ async function startFamily() {
     try { S.family = await decryptWith(key, env); return enterApp(); } catch (e) { await kvDel('key:family'); await kvDel('guest:env'); }
   }
   if (key && pinRec) { unlockMode('pin', 'Family view'); $('#pin-hint').textContent = ''; return; }
-  unlockMode('passphrase', wasGuest ? 'The guest copy has ended. The app now needs the family passphrase.' : 'First unlock on this device');
+  unlockMode('passphrase', wasGuest ? 'The guest copy has ended. The app now needs the family passphrase.' : takeEndedNote() ? 'Guest access has ended. Thank you for following along.' : 'First unlock on this device');
 }
+ui.sw.onclick = () => {                               // the other door
+  const go = ui.sw.dataset.to === 'guest' ? startGuest(readJoin()) : startFamily();
+  go.catch((e) => { unlockError(String((e && e.message) || e)); });
+};
 let ppBusy = false;                                   // one check at a time: each takes seconds, and a second tap used to start a second one whose answer landed on top of the first
 ui.fpp.onsubmit = async (e) => {
   e.preventDefault();
@@ -610,6 +697,31 @@ ui.fpp.onsubmit = async (e) => {
     S.family = null;
     unlockMode('passphrase', 'First unlock on this device');
     unlockError('That passphrase did not open the family data.');
+  } finally { ppBusy = false; }
+};
+ui.fguest.onsubmit = async (e) => {                   // the invitation and the guest PIN, once per phone
+  e.preventDefault();
+  if (ppBusy) return;
+  const invite = S.joinInvite || cleanInvite($('#gcode').value), pin = String($('#gpin').value || '').replace(/\D/g, '');
+  if (!invite) return unlockError('That guest code is not complete: 20 letters and numbers, in four groups of five.');
+  if (pin.length < 4) return unlockError('The guest PIN, please.');
+  ppBusy = true; ui.err.classList.add('hidden');
+  ui.sub.textContent = 'Checking… (a few seconds)';
+  try {
+    const env = S.followEnv || await loadFollow();
+    if (!env) throw new Error('closed');
+    const key = await deriveKey('follow:' + invite + ':' + pin, env);
+    const d = await decryptWith(key, env);
+    if (!d || d.guest !== 1) throw new Error('not a guest file');
+    await kvSet('key:follow', key);
+    S.family = guestData(d); S.guest = true;
+    $('#gpin').value = ''; $('#gcode').value = '';
+    stripJoin();
+    enterApp();
+  } catch (err) {
+    S.family = null; S.guest = false;
+    guestDoor(invite);
+    unlockError(err && err.message === 'closed' ? 'Guest access is not open just now.' : 'That code and PIN did not open the guest view. Check them with the family.');
   } finally { ppBusy = false; }
 };
 let pinBusy = false;                                  // the PIN hash takes a second on a slow tablet: a second tap meanwhile is ignored
@@ -641,9 +753,10 @@ ui.fpin.onsubmit = async (e) => {
 
 function applyRoleChrome() {                         // 2 Nov 2026: the chrome follows the device role (Grandma and Grandpa's phone hides what it cannot use)
   document.documentElement.dataset.role = Quests.role() || 'none';
+  document.documentElement.classList.remove('guest-door');
   document.documentElement.dataset.nomap = hasMap() ? '0' : '1';       // 6 Nov 2026: the nav's Map and the globe entries go where they cannot run
   document.documentElement.dataset.noglobe = hasGlobe() ? '0' : '1';
-  const ed = $('#top-edition'); if (ed) ed.textContent = Quests.isGrandDevice() ? 'Grandparents' : 'Family';   // the dot between the two is the stylesheet's (wide screens only)
+  const ed = $('#top-edition'); if (ed) ed.textContent = S.guest ? 'Guest' : Quests.isGrandDevice() ? 'Grandparents' : 'Family';   // the dot between the two is the stylesheet's (wide screens only)
 }
 window.addEventListener('load', () => { if (S.family) { applyRoleChrome(); if (S.screen === 'home') renderHome(); } });   // the map modules finish loading after app.js; a quick unlock must not hide them by mistake
 let entered = false;
@@ -652,6 +765,10 @@ async function enterApp() {
   entered = true;
   const sy = (S.family.trip || {}).sync || {};
   await Media.init(sy.media); delete sy.media;       // the raw media key leaves the plaintext family object at once
+  if (window.Guests) {                               // v62: what the guests wrote (a family phone), or who is on this phone (a guest's)
+    try { await Guests.init(!!S.guest); } catch (e) { logErr('guests: ' + ((e && e.message) || e)); }
+    Guests.onChange(() => { if (S.screen === 'settings' && !Nav.modalOpen()) { const y = window.scrollY; renderSettings(); window.scrollTo(0, y); } });
+  }
   Journal.init();
   $('#screen-unlock').classList.add('hidden');
   $('#nav').classList.remove('hidden');
@@ -661,10 +778,11 @@ async function enterApp() {
   Journal.refreshBadge();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().then((ok) => { S.persisted = ok; }).catch(() => {});   // 6 Nov 2026: ask the phone to keep the keys and pictures (a low-storage phone may clear a site that has no icon)
   show('home');
-  if (!Quests.role()) { openModal(Quests.roleCard()); Quests.wireRole($('#modal-inner')); }   // 2 Nov 2026: a fresh device says whose it is first
+  if (S.guest) { if (!Guests.hasUsers()) Guests.openUser(null); }                              // a guest's phone: a name and a face first (it can be closed: reading needs neither)
+  else if (!Quests.role()) { openModal(Quests.roleCard()); Quests.wireRole($('#modal-inner')); }   // 2 Nov 2026: a fresh device says whose it is first
   else if (!Quests.isGrandDevice()) { Quests.checkNewBadges(currentContext()); setTimeout(() => Quests.checkLevelUp(), 2500); }   // badges earned by the date can tip a level too (3 Nov 2026); the show waits for the map and stories to settle
   Quests.startSync();                                // no-op unless the family blob carries a sync address
-  if (window.VaultDocs) setTimeout(() => VaultDocs.sync(), 4000);   // sealed tickets not yet sent or fetched (again after every sync: quests.js)
+  if (window.VaultDocs && !S.guest) setTimeout(() => VaultDocs.sync(), 4000);   // sealed tickets not yet sent or fetched (again after every sync: quests.js)
   checkForUpdate();
   S.today = currentContext().date;
   setInterval(clockTick, 60000);
@@ -705,7 +823,10 @@ async function askPin(question) {
 /* ------------------------------------------------------------------ rendering */
 function renderAll() { rerender(); renderMap(); }
 /* everything except the map (which must not be re-created once mounted) */
-function rerender() { renderHome(); renderDays(); renderMoves(); renderStays(); renderTaxi(); renderSOS(); renderProtocols(); renderBook(); renderGates(); }
+function rerender() {
+  if (S.guest) { renderHome(); renderDays(); renderMoves(); renderStays(); renderBook(); return; }   // the only screens a guest's phone has
+  renderHome(); renderDays(); renderMoves(); renderStays(); renderTaxi(); renderSOS(); renderProtocols(); renderBook(); renderGates();
+}
 
 /* ------------------------------------------------------------------ home: the "today board" (31 Oct 2026)
    Four questions, one tile each: where do we sleep, what is next, what is on today, who do we call. Plus quests,
@@ -774,7 +895,47 @@ function renderGrandHome() {
   wireGo(el);
   Journal.fill(el);                                // the little print on the Postcards tile (17 Nov 2026)
 }
+/* A guest's Home (v62). Andy: "They can see dates and calendar and full itinerary next up, tonight, next move, postcards,
+   where are we", and no SOS, taxi card, I'm lost, Call or tickets. Tonight is the place's name and its town, never the
+   address. Everything on it is for reading. */
+function renderGuestHome() {
+  const F = S.family, ctx = currentContext(), nm = nextMove();
+  const city = ctx.inAir ? 'Air' : ctx.city;
+  setCityColour(city);
+  const total = Quests.daysBetween(F.trip.start, F.trip.end) + 1, dayN = Quests.daysBetween(F.trip.start, ctx.date) + 1;
+  let html = '';
+  if (ctx.before) {
+    const sleeps = sleepsUntil(ctx, F.trip.start);
+    html += `<div class="hero"><div class="hero-emoji">🛫</div><div class="hero-text"><div class="hero-kicker">Getting ready · ${esc(fmtDate(ctx.date))}</div><div class="hero-date">${sleeps} sleep${sleeps === 1 ? '' : 's'} to go</div><div class="hero-sub">They fly on ${esc(fmtDate(F.trip.start))}</div></div></div>`;
+  } else if (dayN > total) {
+    html += `<div class="hero"><div class="hero-emoji">🏡</div><div class="hero-text"><div class="hero-kicker">Home again</div><div class="hero-date">${esc(fmtDate(ctx.date))}</div><div class="hero-sub">${total} days of adventure live on in the postcards</div></div></div>`;
+  } else {
+    html += `<div class="hero"><div class="hero-emoji">${Quests.CITY_EMOJI[city] || '📍'}</div><div class="hero-text"><div class="hero-kicker">Day ${dayN} of ${total} · ${esc(ctx.inAir ? 'In the air' : ctx.city)}</div><div class="hero-date">${esc(fmtDate(ctx.date))}</div><div class="hero-sub">${esc(localTime(ctx.tz))} there · ${esc(localTime(TZ.Home))} in Townsville</div></div></div>`;
+  }
+  html += dayStrip(ctx) + installStrip();
+  html += `<div class="tiles">`;
+  const nu = nextUp(ctx);
+  if (nu) html += `<button class="tile ht wide nextup${nu.mins <= 90 ? ' soon' : ''}" data-next="${esc(nu.screen)}" data-next-id="${esc(nu.id)}"><span class="ico">${nu.icon}</span><span class="tt">Next up · ${esc(untilText(nu.mins))}</span><span class="ts">${esc(nu.title)}</span><span class="ts small">${esc(nu.sub)}</span></button>`;
+  if (ctx.stay) html += `<button class="tile ht t1" data-go="stays"><span class="ico">🛏️</span><span class="tt">Tonight</span><span class="ts">${esc(ctx.stay.property)}</span><span class="ts small">${esc(ctx.stay.city)}</span></button>`;
+  else if (!ctx.before) html += `<button class="tile ht t1" data-go="moves"><span class="ico">✈️</span><span class="tt">Tonight</span><span class="ts">In the air or between beds · see Moves</span></button>`;
+  if (nm) {
+    const sl = sleepsUntil(ctx, nm.date);
+    html += `<button class="tile ht t2" data-go="moves"><span class="ico">${moveGlyph(nm.mode)}</span><span class="tt">Next move</span><span class="ts">${esc(String(nm.carrier || '').split('·')[0].trim())} · ${esc(nm.frm)} → ${esc(nm.to)}</span><span class="ts small">${esc(fmtDate(nm.date))} ${esc(nm.depart)}${sl === 0 ? ' · today!' : sl === 1 ? ' · tomorrow' : ` · in ${sl} sleeps`}</span></button>`;
+  }
+  const day = dayOf(ctx.date), ev = eventsOn(ctx.date);
+  if (day) html += `<button class="tile ht wide t3" data-day="${day.date}"><span class="ico">${ev.length ? '🎟️' : '📅'}</span><span class="tt">Today${ev.length ? ' · ' + esc(ev[0].time) + ' ' + esc(ev[0].event) : ''}</span><span class="ts">${esc(day.plan)}</span>${day.heads_up ? `<span class="ts small">⚠️ ${esc(day.heads_up)}</span>` : ''}</button>`;
+  html += `</div>`;
+  html += `<div class="tiles">${Journal.storiesTileHtml(ctx)}${hasGlobe() ? `<button class="tile ht wide t2" data-go="where"><span class="ico">🌏</span><span class="tt">Where are they?</span><span class="ts">${esc(ctx.before ? 'The whole route on the globe' : whereLine(ctx, ctx.inAir ? 'In the air right now' : 'Spin the globe to ' + ctx.city))}</span></button>` : ''}</div>`;
+  html += `<p class="tiny muted">You are following along as a guest. Everything here is for reading; on Postcards you can tap ❤️ and write back. ${esc(VERSION)}</p>`;
+  const el = $('#screen-home'); el.innerHTML = html;
+  const ig = $('#install-go'); if (ig) ig.onclick = promptInstall;
+  el.querySelectorAll('[data-day]').forEach((b) => b.onclick = () => openDay(b.dataset.day));
+  el.querySelectorAll('[data-next]').forEach((b) => b.onclick = () => jumpTo(b.dataset.next, b.dataset.nextId));
+  wireGo(el);
+  Journal.fill(el);
+}
 function renderHome() {
+  if (S.guest) return renderGuestHome();
   if (Quests.isGrandDevice()) return renderGrandHome();
   const F = S.family, ctx = currentContext(), nm = nextMove(ctx);
   const city = ctx.inAir ? 'Air' : ctx.city;
@@ -964,7 +1125,19 @@ function openCalls(calls) {
   openModal(html);
   $('#modal-inner').querySelectorAll('[data-go]').forEach((a) => a.onclick = (e) => { e.preventDefault(); closeModal(); show(a.dataset.go); });
 }
+/* A guest's Book (v62). Andy: "they can see days, moves and stays, everything else below that is locked except for where
+   are we, for family only". The shelf is the family's, in the family's order; what a guest may not open is shown shut. */
+function renderGuestBook() {
+  const rows = [['days', '📅', 'Days', 'The plan, day by day'], ['moves', '✈️', 'Moves', 'Flights, trains and buses'], ['stays', '🛏️', 'Stays', 'Where they sleep, and when'],
+    ['', '🚕', 'Taxi cards', ''], ['', '📋', 'Protocols', ''], ['', '✅', 'Before we go', ''], ['', '🛫', 'Ready to fly?', ''],
+    ['where', '🌏', 'Where are they?', 'The globe and the route'], ['', '🎟️', 'Tickets', ''], ['', '🔒', 'Vault', '']].filter((r) => !(r[0] === 'where' && !hasGlobe()));
+  $('#screen-book').innerHTML = `<h1 class="h1">📖 Book</h1><p class="small muted">The family's plan, for reading. The rows with a lock are for the family only.</p><div class="booklist">` +
+    rows.map((r, k) => (r[0] ? `<button class="bkrow c${k % 8}" data-go="${r[0]}"><span class="ico">${r[1]}</span><span class="bt"><span class="tt">${esc(r[2])}</span><span class="ts">${esc(r[3])}</span></span><span class="chev">›</span></button>`
+      : `<div class="bkrow locked" aria-disabled="true"><span class="ico">${r[1]}</span><span class="bt"><span class="tt">${esc(r[2])}</span><span class="ts">Family only</span></span><span class="chev" aria-hidden="true">🔒</span></div>`)).join('') + `</div>`;
+  wireGo($('#screen-book'));
+}
 function renderBook() {                              // 3 Nov 2026: the reference shelf only, one screen of compact rows (Map, Quests, Passport and Settings live in the nav and the header)
+  if (S.guest) return renderGuestBook();
   const items = [['days', '📅', 'Days', 'The plan, day by day'], ['moves', '✈️', 'Moves', 'Flights, trains, buses, taxis'], ['stays', '🛏️', 'Stays', 'Every bed, check-in times'],
     ['taxi', '🚕', 'Taxi cards', 'Japanese and French, phrases'], ['protocols', '📋', 'Protocols', 'Lost kid, PACE, phone stolen'], ['gates', '✅', 'Before we go', "Mum and Dad's to-do list"],
     ['fly', '🛫', 'Ready to fly?', 'What this phone has saved for airplane mode'],
@@ -1207,7 +1380,7 @@ function renderMoves() {
       fact('⚠️', m.check ? lbl('Check') + esc(m.check) : '', 'ik-warn') +
       fold('Bags, check-in and notes', note('Bags', bags) + note('Check-in', checkin) + note('Notes', m.notes), open);
   };
-  let html = `<h1 class="h1">Moves</h1><p class="small muted">All times local. Clock times only; check the boarding pass where it says "check".</p>`;
+  let html = `<h1 class="h1">Moves</h1><p class="small muted">${S.guest ? 'All times are the local time of the place.' : 'All times local. Clock times only; check the boarding pass where it says "check".'}</p>`;
   html += F.moves.map((m, i) => {
     const who = `${moveGlyph(m.mode)} ${esc(m.carrier.split('·')[0].trim())}`, route = `${ikName(m.frm)} <span class="arrow">→</span> ${ikName(m.to)}`;
     if (i < iNext) return `<details class="card past" id="move-${i}"><summary><span class="when">${esc(m.label)}</span><span class="muted">${moveGlyph(m.mode)}</span>${route}</summary>${body(m)}</details>`;
@@ -1216,7 +1389,7 @@ function renderMoves() {
       <div class="cardhead"><span class="when">${esc(m.label)}</span><span class="muted">${who}</span><span class="chip">${esc(m.status)}</span>${next ? '<span class="chip red">next</span>' : ''}</div>
       <div class="cardtitle">${route}</div>${body(m)}</div>`;
   }).join('');
-  html += `<h2 class="h2" id="transfers">Getting between airports, stations and beds</h2>` + F.transfers.map((t) => `<div class="card slim">
+  if (!S.guest) html += `<h2 class="h2" id="transfers">Getting between airports, stations and beds</h2>` + F.transfers.map((t) => `<div class="card slim">
     <div class="cardhead"><span class="when">${esc(t.label)}</span>${ikTime(t.time)}<span class="chip">${esc(t.status)}</span></div>
     <div>${ikName(t.route)}</div>${note('', t.how)}</div>`).join('');
   $('#screen-moves').innerHTML = html;
@@ -1235,7 +1408,7 @@ function renderStays() {
     fact('🕒', lbl('In') + ikTime(`${fmtDate(s.checkin_date)} · from ${s.checkin_from}`)) +
     fact('🕒', lbl('Out') + ikTime(`${fmtDate(s.checkout_date)} · by ${s.checkout_by}`)) +
     ikPhone(s.phone) +
-    fact('🔖', (s.conf ? lbl('Confirmation') + ikCode(s.conf) + ' ' : '') + (pins[s.conf] ? lbl('PIN') + ikCode(pins[s.conf]) : '<span class="muted small">PIN in the vault</span>')) +
+    (S.guest ? '' : fact('🔖', (s.conf ? lbl('Confirmation') + ikCode(s.conf) + ' ' : '') + (pins[s.conf] ? lbl('PIN') + ikCode(pins[s.conf]) : '<span class="muted small">PIN in the vault</span>'))) +   // a guest's file has no address, phone, booking or note: only the name, the town and the times
     fold('Getting there, leaving and notes', note('You arrive', s.arrive) + note('You leave', s.leave) + note('Notes', s.notes) + (coordLine(s.coord) ? `<div class="ik-note"><b>Where</b><span class="mono">${coordLine(s.coord)}</span></div>` : ''), open) +
     (s.coord && s.coord.lat != null ? mapsLink(s.coord.lat, s.coord.lon, s.property) : '');
   $('#screen-stays').innerHTML = `<h1 class="h1">Stays</h1>` + F.stays.map((s) => {
@@ -1252,11 +1425,32 @@ const vaultPins = () => (S.vault && (S.vault.overlay || {}).features) || [];   /
 function mountMap() {
   if (S.mapMounted || !window.DossierMap) return;
   S.mapMounted = true;
-  window.DossierMap.mount({ container: $('#screen-map'), family: S.family, theme: currentTheme(), today: currentContext().date, onTaxi: openTaxiById })
-    .then(() => { if (S.vault) window.DossierMap.setVaultFeatures(vaultPins()); })
+  window.DossierMap.mount({ container: $('#screen-map'), family: S.family, theme: currentTheme(), today: currentContext().date, onTaxi: openTaxiById, guest: !!S.guest })
+    .then(() => { if (S.guest) { const ll = guestDot(); if (ll) window.DossierMap.focus(ll[1], ll[0], 11); } else if (S.vault) window.DossierMap.setVaultFeatures(vaultPins()); })
     .catch((e) => { S.mapMounted = false; const b = $('#map-packbar'); if (b) b.textContent = 'Map failed: ' + (e.message || e) + ' · open the Map again to retry'; });   // the next visit tries again (it used to stay failed until the app was restarted)
 }
+/* A guest's Map (v62). Andy: "They can see maps and our current location but not the full maps location lists". The
+   basemap and one dot: the town the family is in by the timetable (the globe's reading), at the town's own centre.
+   No list of places, no pin for a bed, a venue or a hospital (the guest file carries none), and the guest's own
+   location is never asked for. */
+function guestDot() {
+  if (!S.guest || !window.DossierMap || !window.Globe || !Globe.cityLL) return null;
+  const ctx = currentContext();
+  let city = ctx.city === 'Home' ? 'Townsville' : ctx.city, name = '';
+  try { const w = Globe.whereNow(ctx, S.family); if (w && w.riding) { city = w.riding.from; name = `${w.riding.word} ${w.riding.glyph} · ${w.riding.from} → ${w.riding.to}`; } else if (w && w.here) city = w.here; } catch (e) { /* the day's town will do */ }
+  const ll = Globe.cityLL(city);
+  window.DossierMap.setVaultFeatures(ll ? [{ type: 'Feature', geometry: { type: 'Point', coordinates: ll }, properties: { id: 'here', layer: 'here', name_en: name || `The family is in ${city}`, notes: `${fmtDate(ctx.date)} · the town only: guests are not shown addresses.` } }] : []);
+  return ll;
+}
+function renderGuestMap() {
+  $('#screen-map').innerHTML = `<h1 class="h1">Map</h1><p class="small muted">The red dot is the town the family is in today.</p>
+    <div id="map-wrap"><div id="map"></div><div id="map-packbar">Loading map…</div>
+      <div id="map-outside" class="hidden">Outside the trip's maps here. <a class="btn" href="#" target="_blank" rel="noopener">Open in Google Maps</a></div>
+      <div id="map-card" class="hidden"></div></div>
+    <p class="tiny muted">The map needs internet. It shows towns, never addresses.</p>`;
+}
 function renderMap() {
+  if (S.guest) return renderGuestMap();
   const F = S.family;
   const layers = {};
   for (const f of (F.overlay && F.overlay.features) || []) (layers[f.properties.layer] = layers[f.properties.layer] || []).push(f.properties);
@@ -1407,7 +1601,45 @@ function previewPicker() {
     <div class="strip pv-strip" id="pv-strip"><button class="day more${cur ? '' : ' today'}" data-pv=""><span class="de">⏰</span><span class="dn">Now</span><span class="dw">real</span></button>${days.map(chip).join('')}</div>
     <div class="row"><button class="btn" id="pv-prev">◀ Day before</button><button class="btn" id="pv-next">Day after ▶</button><button class="btn" id="opt-preview-clear"${cur ? '' : ' disabled'}>Back to today</button></div>`;
 }
+/* A guest's Settings (v62). Andy: "guest users can only change light mode, text size, confetti animations, sounds and see
+   which build and check for new build", and in place of "Whose device is this?" the guests on this phone: add, change,
+   remove, pick. Nothing else of the family's Settings is drawn. */
+function renderGuestSettings() {
+  const root = $('#screen-settings');
+  root.innerHTML = `<h1 class="h1">⚙️ Settings</h1>
+    <div class="card"><div class="h3">Theme</div><div class="row">${['auto', 'light', 'dark'].map((t) => `<button class="pill${settings.theme === t ? ' active' : ''}" data-theme="${t}">${t}</button>`).join('')}</div></div>
+    <div class="card"><div class="h3">Text size</div>${switchRow('bigText', 'Big text')}</div>
+    <div class="card"><div class="h3">Confetti, animations and sounds</div><p class="small muted">Auto follows the phone's reduce-motion setting.</p><div class="row">${['auto', 'on', 'off'].map((t) => `<button class="pill${FX.pref() === t ? ' active' : ''}" data-fx="${t}">${t}</button>`).join('')}</div>${switchRow('sound', 'Sound effects')}</div>
+    ${Guests.settingsCard()}
+    <div class="card"><div class="h3">Build</div><div>${esc(VERSION)} · built ${esc(BUILT)}</div><button class="btn block" id="opt-update">Check for a newer build</button><div class="small muted" id="update-msg"></div><div class="tiny muted" id="sync-line">${esc(Quests.syncText())}</div></div>`;
+  const redraw = () => { const y = window.scrollY; renderSettings(); window.scrollTo(0, y); };
+  root.querySelectorAll('[data-theme]').forEach((b) => b.onclick = () => { settings.theme = b.dataset.theme; redraw(); if (window.DossierMap) window.DossierMap.setTheme(currentTheme()); });
+  root.querySelectorAll('[data-fx]').forEach((b) => b.onclick = () => { FX.setPref(b.dataset.fx); redraw(); });
+  root.querySelectorAll('[data-switch]').forEach((b) => b.onclick = () => { const opt = b.dataset.switch; if (opt !== 'bigText' && opt !== 'sound') return; settings[opt] = !settings[opt]; redraw(); });
+  Guests.wireChips(root, redraw);
+  $('#opt-update').onclick = () => { checkForUpdate(true); if (window.Sync) Sync.sync(); };   // the newest build, and the newest postcards while it is asking
+}
+/* Mum and Dad's phone (v62): who is following along, and the two switches over them. One guest reply is removed from the
+   🗑️ beside it on Postcards; a phone blocked there is let back in here. */
+function guestsCard() {
+  if (!window.Guests || !Quests.isParentDevice()) return '';
+  const g = Guests.summary();
+  let h = `<div class="card" id="guests-card"><div class="h3">Guests</div>`;
+  if (!g.passes && !g.phones && !g.blocked.length) return h + `<p class="small muted">Friends and family who follow along with a link and a guest PIN. No guest invitation is open for this trip yet.</p></div>`;
+  h += `<p class="small muted">Friends and family following along. They read; on Postcards they can tap an emoji and write back in words. The 🗑️ beside anything a guest wrote removes it, or blocks that phone.</p>`;
+  h += `<div class="small">${g.phones ? `${g.phones} guest phone${g.phones === 1 ? ' has' : 's have'} reacted or replied${g.people.length ? ': ' + esc(g.people.join(', ')) : ''}.` : 'No guest has reacted or replied yet.'} <span class="muted">A guest who only reads does not show here.</span></div>`;
+  if (g.passes) h += `<button class="switch${g.paused ? ' on' : ''}" id="opt-guest-pause" role="switch" aria-checked="${g.paused}"><span class="sw-track"><span class="sw-knob"></span></span><span class="sw-text">Pause guest reactions and replies (they can still read)</span><span class="sw-state">${g.paused ? 'On' : 'Off'}</span></button>`;
+  for (const b of g.blocked) h += `<div class="row gblocked"><span class="small">🚫 Blocked: ${esc(b.names.length ? b.names.join(', ') : 'a guest phone')}</span><button class="btn small-btn" data-gunblock="${esc(b.gdev)}">Let back in</button></div>`;
+  return h + `<p class="small red hidden" id="guest-msg"></p></div>`;
+}
+function wireGuestsCard(root, redraw) {
+  const say = (e) => { const m = $('#guest-msg'); if (m) { m.textContent = 'That did not go through: ' + ((e && e.message) || e) + ' Try again when online.'; m.classList.remove('hidden'); } };
+  const pz = root.querySelector('#opt-guest-pause');
+  if (pz) pz.onclick = () => { pz.disabled = true; Guests.pause(pz.getAttribute('aria-checked') !== 'true').then(redraw, (e) => { pz.disabled = false; say(e); }); };
+  root.querySelectorAll('[data-gunblock]').forEach((b) => b.onclick = () => { b.disabled = true; Guests.blockDevice(b.dataset.gunblock, false).then(redraw, say); });
+}
 function renderSettings() {
+  if (S.guest) return renderGuestSettings();
   /* Grandma and Grandpa's phone (3 Nov 2026) keeps Settings foolproof: no confetti/sound card (nothing there plays), no reader
      mode, and whose phone this is, PIN-less opening and Forget this device sit behind the device PIN (Set-up). */
   const grand = Quests.isGrandDevice(), setup = grand && S.setupOpen;
@@ -1417,6 +1649,7 @@ function renderSettings() {
     <div class="card"><div class="h3">Home screen</div>${isInstalled() ? '<div class="small">✓ Running from its own Home screen icon.</div>' : Install.done ? '<div class="small">✓ Added. Open it from the Home screen icon from now on.</div>' : Install.evt ? '<button class="btn primary block" id="opt-install">📲 Add World Adventure to the Home screen</button>' : installHelpHtml()}</div>
     ${grand ? '' : `<div class="card"><div class="h3">Confetti, animations and sounds</div><p class="small muted">Auto follows the phone's reduce-motion setting.</p><div class="row">${['auto', 'on', 'off'].map((t) => `<button class="pill${FX.pref() === t ? ' active' : ''}" data-fx="${t}">${t}</button>`).join('')}<button class="btn small-btn" id="opt-fx-demo">Show me a level-up</button></div>${switchRow('sound', 'Sound effects: ticks, badges and level-ups')}<p class="tiny muted">Sounds start after the first tap on the phone; the ring/silent switch still wins.</p></div>`}
     ${Quests.settingsCard()}
+    ${guestsCard()}
     <div class="card"><div class="h3">Photos and postcards</div><div class="small" id="media-msg">…</div>${grand ? '' : `<div class="tripbook"><button class="btn" id="opt-book">📕 Make the trip book</button><div class="small muted" id="book-msg">Every postcard, picture and score in one file to keep. It opens in any browser and prints as a book.</div></div>`}${Media.canSaveOriginals() ? `<div class="small" id="orig-msg"></div>` : ''}<div class="row"><button class="btn" id="opt-media-dl">Download all pictures (Wi-Fi)</button>${Quests.isParentDevice() || Quests.isGrandDevice() ? `<button class="btn" id="opt-media-clear">Clear downloaded pictures here</button>` : ''}${Media.canSaveOriginals() ? `<button class="btn" id="opt-orig-save">Save originals to Photos</button><button class="btn" id="opt-orig-clear">Clear saved originals</button>` : ''}</div>${Media.origHint() ? `<p class="tiny muted">${esc(Media.origHint())}</p>` : ''}${Quests.isParentDevice() ? `<div class="row"><button class="btn danger" id="opt-stories-wipe">🗑️ Delete all postcards and photos (everyone)</button></div>` : ''}<div class="tiny mono" id="diag" style="margin-top:8px;white-space:pre-wrap"></div><div class="row"><button class="btn" id="opt-errlog-clear">Clear error log</button></div><p class="tiny muted">Pictures and pages are encrypted on this device and in the cloud; only an unlocked device can open them, so the PIN and the phone's own lock are the gate.</p></div>
     ${Quests.isGrandDevice() ? '' : `<div class="card"><div class="h3">Preview a trip day</div><p class="small muted">Shows the app as it will look on that day: for testing and the dry run. Tap a day; tap Now to come back.</p>${previewPicker()}</div>`}
     ${grand && !setup ? `<div class="card"><div class="h3">Set-up</div><p class="small muted">Whose phone this is, opening without a PIN, and forgetting the device sit behind the device PIN, so nothing changes by accident.</p><div class="row"><button class="btn" id="opt-setup">Open set-up (asks for the PIN)</button></div></div>` : ''}
@@ -1460,6 +1693,7 @@ function renderSettings() {
   const cur = $('#pv-strip .day.today'), strip = $('#pv-strip');
   if (cur && strip) strip.scrollLeft += cur.getBoundingClientRect().left - strip.getBoundingClientRect().left - (strip.clientWidth - cur.offsetWidth) / 2;
   Quests.wireSettings($('#screen-settings'));
+  wireGuestsCard(root, redraw);
   const mm = $('#media-msg');
   const usage = Media.enabled ? Media.usage().catch(() => null) : Promise.resolve(null);   // read once for the line here and the readout below
   if (!Media.enabled) mm.textContent = 'This build has no picture key: pages and photos need a full rebuild of the app.';
@@ -1549,4 +1783,4 @@ if ('serviceWorker' in navigator) {
     reg.addEventListener('updatefound', () => { const nw = reg.installing; nw && nw.addEventListener('statechange', () => { if (nw.state === 'installed' && navigator.serviceWorker.controller) checkForUpdate(); }); });
   }).catch(() => {});
 }
-startFamily().catch((e) => { ui.sub.textContent = 'Could not load the dossier data.'; unlockError(String(e.message || e)); });
+start().catch((e) => { ui.sub.textContent = 'Could not load the dossier data.'; unlockError(String(e.message || e)); });

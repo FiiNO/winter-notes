@@ -15,7 +15,7 @@
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <link rel="stylesheet" href="styles.css">
 </head>
-<body data-version="v61" data-built="2 Dec 2026">
+<body data-version="v62" data-built="3 Dec 2026">
 
 <header class="top" id="top">
   <div class="brand"><span class="logo" aria-hidden="true">🌏</span><span class="stamp"><span class="stamp-name"><span class="w1">World </span>Adventure</span><span class="edition" id="top-edition">Family</span></span></div>
@@ -54,7 +54,18 @@
         <button class="btn primary" type="submit">Open</button>
         <p class="tiny muted" id="pin-hint"></p>
       </form>
+      <form id="form-guest" class="hidden" autocomplete="off">
+        <div id="guest-code-row">
+          <label class="label" for="gcode">Guest code (from the family's invitation)</label>
+          <input id="gcode" type="text" inputmode="text" autocapitalize="none" autocorrect="off" spellcheck="false" class="input" maxlength="40" placeholder="xxxxx-xxxxx-xxxxx-xxxxx">
+        </div>
+        <label class="label" for="gpin">Guest PIN</label>
+        <input id="gpin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" class="input pin" required>
+        <button class="btn primary" type="submit">Follow along</button>
+        <p class="tiny muted">For friends and family: read along, tap ❤️ and write back on the postcards. Typed once on this phone.</p>
+      </form>
       <p class="error hidden" id="unlock-error"></p>
+      <p class="tiny hidden" id="unlock-alt"><button type="button" class="linkbtn" id="unlock-switch"></button></p>
     </div>
   </section>
 
@@ -102,6 +113,7 @@
 <script src="sync.js"></script>
 <script src="media.js"></script>
 <script src="quests.js"></script>
+<script src="guests.js"></script>
 <script src="journal.js"></script>
 <script src="postcard.js"></script>
 <script src="book.js"></script>

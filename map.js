@@ -12,7 +12,7 @@ const protocol = new pmtiles.Protocol();          // pmtiles global from vendor/
 maplibregl.addProtocol('pmtiles', protocol.tile);
 
 const TILE_CACHE = 'dossier-tiles';
-const LAYER_COLOURS = { stays: '#0B1F3A', moves: '#8A5A00', venues: '#B3261E', emergency: '#2C6B3A', rally: '#5C6670', vault: '#7A1FA2' };
+const LAYER_COLOURS = { stays: '#0B1F3A', moves: '#8A5A00', venues: '#B3261E', emergency: '#2C6B3A', rally: '#5C6670', vault: '#7A1FA2', here: '#E63946' };   // here (v62): the one dot a guest's map carries, the town the family is in
 const S = { map: null, container: null, family: null, vaultFeatures: [], manifest: null, styles: {}, theme: 'light',
   activePack: null, overview: null, watchId: null, visible: false, filter: 'all', today: null, onTaxi: null,   // 3 Nov 2026: every place always shows (the Today + tomorrow pill is gone)
   gpsExplained: localStorage.getItem('gpsExplained') === '1', storageKind: null, loadedSources: new Set(), ready: false };
@@ -278,6 +278,13 @@ function refreshOverlay() { if (S.map && S.map.getSource('places')) S.map.getSou
 function openCard(f) {
   const p = f.properties, [lon, lat] = f.geometry.coordinates;
   const name = p.name_en || p.name_ja || '';
+  if (p.layer === 'here') {                         // a guest's map (v62): the town, in words. No address, no coordinates, no hand-off to another map.
+    const c = S.container.querySelector('#map-card');
+    c.innerHTML = `<button class="btn" id="map-card-close" style="float:right">Close</button><div class="h3">${esc(name)}</div>${p.notes ? `<div class="small muted">${esc(p.notes)}</div>` : ''}`;
+    c.classList.remove('hidden');
+    c.querySelector('#map-card-close').onclick = () => c.classList.add('hidden');
+    return;
+  }
   const btn = (href, label, cls = '') => `<a class="btn ${cls}" href="${href}" ${href.startsWith('http') ? 'target="_blank" rel="noopener"' : ''}>${label}</a>`;
   const card = S.container.querySelector('#map-card');
   card.innerHTML = `<button class="btn" id="map-card-close" style="float:right">Close</button>
@@ -391,14 +398,15 @@ window.DossierMap = {
   async mount(opts) {
     S.container = opts.container; S.family = opts.family; S.theme = opts.theme === 'dark' ? 'dark' : 'light';
     S.today = opts.today; S.onTaxi = opts.onTaxi || null;
+    S.guest = !!opts.guest;                          // a follower's phone (v62): the basemap and one dot. No "Me", no location question, no pack downloads.
     if (!S.manifest) { try { S.manifest = await (await fetch('tiles/manifest.json')).json(); } catch (e) { S.manifest = null; } }
     const first = firstStop();
     const home = homePack(S.today);
     S.firstStopName = first ? first.name : null; S.preTrip = !!(!home && first && !packForToday(S.today) && packDates(first).length === 2 && S.today < packDates(first)[0]);
     S.activePack = S.activePack || packForToday(S.today) || home || first;
     S.overview = S.activePack ? overviewFor((S.activePack.bbox[0] + S.activePack.bbox[2]) / 2) : overviewFor(139);
-    S.container.querySelector('#map-me').onclick = centreOnMe;
-    S.container.querySelector('#map-packs-toggle').onclick = () => { const p = S.container.querySelector('#map-packs'); p.classList.toggle('hidden'); if (!p.classList.contains('hidden')) renderPacks(); };
+    const meBtn = S.container.querySelector('#map-me'); if (meBtn) meBtn.onclick = centreOnMe;
+    const packsBtn = S.container.querySelector('#map-packs-toggle'); if (packsBtn) packsBtn.onclick = () => { const p = S.container.querySelector('#map-packs'); p.classList.toggle('hidden'); if (!p.classList.contains('hidden')) renderPacks(); };
     await ensureMap();
     renderPackBar();
     setTimeout(() => S.map && S.map.resize(), 50);
@@ -408,6 +416,7 @@ window.DossierMap = {
     S.visible = v;
     if (!v) { stopGps(); return; }
     if (S.map) setTimeout(() => S.map.resize(), 50);
+    if (S.guest) return;                             // a guest's own location is never asked for
     if (!S.gpsExplained && !localStorage.getItem('gpsAsked')) {      // asked once, the first time the Map opens (6 Nov 2026); 📍 asks again if this was a no
       localStorage.setItem('gpsAsked', '1');
       if (confirm('Open the map centred on where you are? Location is used only on this screen, never stored or sent.')) { S.gpsExplained = true; localStorage.setItem('gpsExplained', '1'); }

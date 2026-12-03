@@ -477,7 +477,7 @@ window.Postcard = (() => {
 
   /* ---------------------------------------------------------------- sending a card out of the app as a picture (a modal) */
   async function openPreview(id) {
-    if (Quests.isGrandDevice()) return;                                               // Grandma and Grandpa never send cards or ask Mum and Dad (3 Nov 2026)
+    if (Quests.isWatcher()) return;                                                   // Grandma and Grandpa never send cards or ask Mum and Dad (3 Nov 2026); nor does a guest
     const po = Journal.post(id); if (!po) return;
     releaseUrls();
     openModal(`<h2 class="h2">📤 Send this postcard</h2><p class="small muted">The postcard as a picture, for Mail or WhatsApp, or to print (6 × 4 inches).</p><div class="pc-preview" id="pc-preview"><p class="muted">Drawing the postcard…</p></div>`);

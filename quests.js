@@ -602,7 +602,7 @@ window.Quests = (() => {
     Sync.onStatus(() => { const el = $('#sync-line'); if (el) el.textContent = syncText(); });   // the line only: the header and the screens are redrawn by afterChange when facts actually change
     const apply = (devices, j) => { mergeRemote(devices); if (window.Guests) Guests.apply(j && j.guests, j); };   // the family's facts as ever; what the guests wrote goes to guests.js and never into the facts
     if (isGuest()) {                    // a follower's phone: its pass, its own id, its own short list, and nothing to upload
-      Sync.start({ url: sy.url, pass: sy.pass, device: Guests.gdev(), mine: Guests.mine, apply, onEnded: () => { if (typeof guestEnded === 'function') guestEnded(); } });
+      Sync.start({ url: sy.url, pass: sy.pass, device: Guests.gdev(), mine: Guests.mine, pending: Guests.pending, sign: Guests.sign, sent: Guests.sent, apply, onEnded: () => { if (typeof guestEnded === 'function') guestEnded(); } });
       return;
     }
     Sync.start({ url: sy.url, token: sy.token, device: st.device, mine, apply, meta: () => ({ role: role() || 'kids', name: deviceName() }), work: () => Promise.resolve(window.Media ? Media.flush() : null).then(() => (window.VaultDocs ? VaultDocs.sync() : null)) });
@@ -904,13 +904,159 @@ window.Quests = (() => {
     });
     return html + `</div>`;
   }
+  /* ---- the race (v63, 3 Dec 2026; Andy: "let build an interactive graph, where our avatars show on the graph like a
+     line graph days along the X axis and points on the y"). One line each, a face at the head of every line. Slide a
+     finger along it and the faces run back along their lines to that day; the numbers beside the names follow. Replay
+     runs the whole race from the start.
+
+     The points of a day are worked out from the same facts the scores are: a quest or a food counts on the day it was
+     done, a stamp or a milestone on the day it was earned, and a badge for doing so many of something on the day the
+     last of them was done. So the last day always adds up to the number on the scoreboard (`drift` says by how much it
+     does not, and is nought). Everything before the first day of the trip is the "Start" at the left. */
+  let raceMemo = null;
+  function raceData(st, ctx) {
+    const F = S.family, today = ctx.date;
+    if (raceMemo && raceMemo.rev === rev && raceMemo.today === today && raceMemo.F === F) return raceMemo.out;
+    const eff = effective(st), order = people(), start = F.trip.start, end = F.trip.end;
+    const isDay = (d) => /^\d{4}-\d\d-\d\d$/.test(String(d || ''));
+    const dayOfStamp = (t) => { const x = new Date(t); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+    const cap = (d) => (d > today ? today : d);                            // a day this phone has not reached yet (a tick made in a later time zone) counts today
+    let first = today, last = '';
+    const per = order.map((p) => {
+      const pl = view(st, p, eff), gain = {};
+      const add = (d, n) => { if (!n) return; gain[d] = (gain[d] || 0) + n; if (d < first) first = d; if (d > last) last = d; };
+      const its = pl.items.filter((it) => it.counted).map((it) => ({ it, d: cap(isDay(it.date) ? it.date : dayOfStamp(it.t)) })).sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0));
+      for (const b of badges(pl, ctx)) if (b.earned && b.kind !== 'skill') add(cap(isDay(b.on) ? b.on : today), b.pts);
+      const part = { done: {}, foods: [] }; let skill = 0;                 // the player as they stood at the end of each day, for the badges that count things done
+      for (let i = 0; i < its.length; i++) {
+        const it = its[i].it, d = its[i].d;
+        add(d, it.pts);
+        if (it.kind === 'tick') (part.done[it.id] = part.done[it.id] || []).push(it.date); else part.foods.push({ date: it.date });
+        if (i === its.length - 1 || its[i + 1].d !== d) {
+          let now = 0; for (const b of badges(part, ctx)) if (b.earned && b.kind === 'skill') now += b.pts;
+          add(d, now - skill); skill = now;
+        }
+      }
+      return { p, gain, total: points(pl) };
+    });
+    /* the days along the bottom: the trip's own days up to today; before the trip, the last fortnight */
+    const onTrip = today >= start;
+    const from = onTrip ? start : (first < addDays(today, -13) ? addDays(today, -13) : first);
+    const to = !onTrip || today <= end ? today : (last > end ? last : end);
+    const pos = [{ key: 'start', tick: onTrip ? 'Start' : 'Earlier', long: onTrip ? 'Before we left' : 'Earlier' }];
+    for (let d = from, i = 1; d <= to && i <= 400; d = addDays(d, 1), i++) pos.push({ key: d, tick: onTrip ? 'Day ' + i : fmtDate(d).replace(/^[^ ]+ /, ''), long: (onTrip ? 'Day ' + i + ' · ' : '') + fmtDate(d) });
+    let top = 0, drift = 0;
+    const series = per.map((r, k) => {
+      let cum = 0; const vals = [];
+      for (const d of Object.keys(r.gain)) if (d < from) cum += r.gain[d];
+      vals.push(cum);
+      for (let i = 1; i < pos.length; i++) { cum += r.gain[pos[i].key] || 0; vals.push(cum); }
+      for (const d of Object.keys(r.gain)) if (d > to) cum += r.gain[d];   // none: every day is capped at today. Counted, so a slip would show in `drift`
+      drift += Math.abs(r.total - cum);
+      vals[vals.length - 1] = r.total;                                     // the scoreboard's own number, whatever happens
+      for (const v of vals) if (v > top) top = v;
+      return { p: r.p, slot: k < 8 ? k + 1 : 0, vals };                    // the colour goes with the person (their place in the family list), never with their rank
+    });
+    let step = 5000; for (const c of [10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500]) if (top / c <= 5) { step = c; break; }
+    const out = { pos, series, step, ymax: Math.max(step, Math.ceil(top / step) * step), span: Math.max(pos.length - 1, 3), drift, today };
+    raceMemo = { rev, today, F, out };
+    return out;
+  }
+  function spread(ys, gap, lo, hi) {       // faces that would sit on each other are moved apart, as little as can be, and stay in their order
+    const idx = ys.map((y, i) => i).sort((a, b) => ys[a] - ys[b] || a - b), blocks = [];
+    for (let j = 0; j < idx.length; j++) {
+      let b = { s: ys[idx[j]] - j * gap, c: 1 };
+      while (blocks.length && blocks[blocks.length - 1].s / blocks[blocks.length - 1].c > b.s / b.c) { const q = blocks.pop(); b = { s: b.s + q.s, c: b.c + q.c }; }
+      blocks.push(b);
+    }
+    const fit = []; for (const b of blocks) for (let c = 0; c < b.c; c++) fit.push(b.s / b.c);
+    const out = ys.slice(), m = idx.length;
+    for (let j = 0; j < m; j++) fit[j] = Math.max(fit[j] + j * gap, lo + j * gap);
+    for (let j = m - 1; j >= 0; j--) { fit[j] = Math.min(fit[j], hi - (m - 1 - j) * gap); out[idx[j]] = fit[j]; }
+    return out;
+  }
+  function raceHtml(data, rows) {          // rows: the people as the scoreboard lists them, leader first
+    const n = data.pos.length - 1;
+    if (n < 1) return '';
+    const X = (i) => +((i / data.span) * 100).toFixed(3), Y = (v) => +(100 - (v / data.ymax) * 100).toFixed(3);
+    const col = (s) => (s.slot ? `var(--race-${s.slot})` : 'var(--muted)');
+    let grid = '', xl = '';
+    for (let v = 0; v <= data.ymax; v += data.step) grid += `<i class="race-grid${v ? '' : ' base'}" style="top:${Y(v)}%"></i><span class="race-yl" style="top:${Y(v)}%">${v}</span>`;
+    const every = [1, 2, 5, 7, 10, 14, 20].filter((c) => n / c <= 5)[0] || 30;
+    for (let i = 0; i <= n; i++) if (i % every === 0) xl += `<span class="race-xl" style="left:${X(i)}%">${esc(data.pos[i].tick)}</span>`;
+    const lines = data.series.map((s) => `<polyline style="stroke:${col(s)}" points="${s.vals.map((v, i) => X(i) + ',' + Y(v)).join(' ')}"/>`).join('');
+    const svg = (cls) => `<svg class="race-svg ${cls}" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>`;
+    const byP = {}; data.series.forEach((s, k) => { byP[s.p] = k; });
+    return `<div class="card race" id="race"><div class="race-top"><span class="h3">📈 The race, day by day</span><button class="pill race-play" type="button" data-race-play>▶ Replay</button></div>` +
+      `<div class="race-when" id="race-when"></div>` +
+      `<div class="race-read" id="race-read">${rows.map((r) => { const s = data.series[byP[r.p]]; return `<span class="race-chip" style="--c:${col(s)}"><i class="race-key"></i>${face(r.p)}<span class="race-nm">${esc(label(r.p))}</span><b data-race-val="${byP[r.p]}">${s.vals[n]}</b></span>`; }).join('')}</div>` +
+      `<div class="race-plot" id="race-plot" tabindex="0" role="slider" aria-label="Points day by day. The left and right arrow keys move through the days." aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${n}">` +
+      `<div class="race-area">${grid}${xl}${svg('ghost')}${svg('bold')}<i class="race-cross"></i>` +
+      data.series.map((s, k) => `<i class="race-dot" data-race-dot="${k}" style="--c:${col(s)};left:${X(n)}%;top:${Y(s.vals[n])}%"></i>`).join('') +
+      data.series.map((s, k) => `<span class="race-face" data-race-face="${k}" style="--c:${col(s)};left:${X(n)}%;top:${Y(s.vals[n])}%">${face(s.p)}</span>`).join('') +
+      `</div></div><p class="tiny muted race-hint">Slide a finger along the graph to look back through the days.</p></div>`;
+  }
+  function wireRace(el, data) {
+    const box = el.querySelector('#race'); if (!box) return;
+    const plot = box.querySelector('#race-plot'), area = box.querySelector('.race-area'), bold = box.querySelector('.race-svg.bold'), cross = box.querySelector('.race-cross');
+    const when = box.querySelector('#race-when'), btn = box.querySelector('[data-race-play]'), n = data.pos.length - 1;
+    const faces = [...box.querySelectorAll('[data-race-face]')], dots = [...box.querySelectorAll('[data-race-dot]')], vals = [...box.querySelectorAll('[data-race-val]')];
+    const X = (i) => (i / data.span) * 100, Y = (v) => 100 - (v / data.ymax) * 100;
+    let cur = n, timer = null;
+    function show(i, playing) {
+      cur = Math.max(0, Math.min(n, i));
+      if (!playing) S.raceAt = cur === n ? null : data.pos[cur].key;      // the day being looked at is kept through a sync; the newest day stays the newest
+      const h = area.clientHeight || 190, x = X(cur) + '%';
+      const ys = spread(data.series.map((s) => (Y(s.vals[cur]) / 100) * h), 24, -4, h - 8);   // faces 30px across: close ones overlap by their rims, the one in front on top, and stay near their own line
+      const rank = data.series.map((s, k) => k).sort((a, b) => data.series[a].vals[cur] - data.series[b].vals[cur]);
+      data.series.forEach((s, k) => {
+        faces[k].style.left = x; faces[k].style.top = ys[k].toFixed(1) + 'px'; faces[k].style.zIndex = String(2 + rank.indexOf(k));
+        dots[k].style.left = x; dots[k].style.top = Y(s.vals[cur]) + '%';
+      });
+      for (const b of vals) b.textContent = String(data.series[+b.dataset.raceVal].vals[cur]);
+      cross.style.left = x;
+      const clip = `inset(-12px ${(100 - X(cur)).toFixed(3)}% -12px -12px)`;
+      bold.style.webkitClipPath = clip; bold.style.clipPath = clip;
+      when.textContent = data.pos[cur].long + (data.pos[cur].key === data.today ? ' · today' : '');
+      plot.setAttribute('aria-valuenow', String(cur));
+      plot.setAttribute('aria-valuetext', data.pos[cur].long + ': ' + rank.slice().reverse().map((k) => label(data.series[k].p) + ' ' + data.series[k].vals[cur]).join(', '));
+    }
+    const stop = () => { if (!timer) return; clearInterval(timer); timer = null; box.classList.remove('playing'); btn.textContent = '▶ Replay'; };
+    const pick = (e) => { const r = area.getBoundingClientRect(); if (r.width) show(Math.round(((e.clientX - r.left) / r.width) * data.span)); };
+    let down = false;
+    if (window.PointerEvent) {
+      plot.onpointerdown = (e) => { stop(); down = true; try { plot.setPointerCapture(e.pointerId); } catch (err) { /* it still follows the finger while over the graph */ } pick(e); };
+      plot.onpointermove = (e) => { if (down || (e.pointerType === 'mouse' && !timer)) pick(e); };
+      plot.onpointerup = plot.onpointercancel = () => { down = false; };
+    } else {                               // a browser from before pointer events: a tap, or a finger sliding
+      plot.onclick = (e) => { stop(); pick(e); };
+      plot.ontouchmove = (e) => { if (e.touches && e.touches[0]) { stop(); pick(e.touches[0]); } };
+    }
+    plot.onkeydown = (e) => {
+      const to = e.key === 'ArrowLeft' ? cur - 1 : e.key === 'ArrowRight' ? cur + 1 : e.key === 'Home' ? 0 : e.key === 'End' ? n : null;
+      if (to === null) return;
+      e.preventDefault(); stop(); show(to);
+    };
+    btn.onclick = () => {                  // the whole race again, from the start to today
+      if (timer) { stop(); show(n); return; }
+      const ms = Math.max(140, Math.min(650, Math.round(7000 / n)));
+      box.style.setProperty('--race-ms', ms + 'ms'); box.classList.add('playing'); btn.textContent = '⏹ Stop';
+      S.raceAt = null;
+      let i = 0; show(0, true);
+      timer = setInterval(() => { if (!document.body.contains(box)) { clearInterval(timer); timer = null; return; } if (i >= n) { stop(); return; } show(++i, true); }, ms);
+    };
+    let at = n; if (S.raceAt) for (let i = 0; i < n; i++) if (data.pos[i].key === S.raceAt) at = i;
+    show(at);
+  }
   function renderBoard(el, head) {       // head: what sits above it (the family's tabs, or a guest's title)
     const ctx = currentContext(), st = state();
-    const open = [...el.querySelectorAll('details.brow[open]')].map((d) => d.dataset.board), had = !!el.querySelector('.board');
-    el.innerHTML = head + `<p class="small muted">${isGuest() ? 'The family\'s quest scores, as they stand. Tap a name to see what they have done.' : 'Everyone\'s points side by side. Tap a name to see what they have done. Nothing here can be changed.'}</p>` + boardHtml(st, ctx) + `<p class="tiny muted" id="sync-line">${esc(syncText())}</p>`;
-    const rows = [...el.querySelectorAll('details.brow')];
-    if (had) rows.forEach((d) => { if (open.includes(d.dataset.board)) d.open = true; });   // a list the reader opened stays open across a sync
-    else if (rows[0]) rows[0].open = true;                                                 // the first visit: the leader's list is open
+    const open = [...el.querySelectorAll('details.brow[open]')].map((d) => d.dataset.board);
+    const data = raceData(st, ctx), rows = data.series.map((s) => ({ p: s.p, pts: s.vals[s.vals.length - 1] })).sort((a, b) => b.pts - a.pts);   // equal points stay in the family's order (the sort is stable), as on the scoreboard
+    el.innerHTML = head + `<p class="small muted">${isGuest() ? 'The family\'s quest scores, as they stand. Tap a name to see what they have done.' : 'Everyone\'s points side by side. Tap a name to see what they have done. Nothing here can be changed.'}</p>` + boardHtml(st, ctx) + raceHtml(data, rows) + `<p class="tiny muted" id="sync-line">${esc(syncText())}</p>`;
+    /* v63 (Andy: "By default the scoreboard has the leader's completed challenges expanded. I would rather the home
+       screen shows the four contestants in one"): every list starts closed, so all the names fit on one screen. */
+    el.querySelectorAll('details.brow').forEach((d) => { if (open.includes(d.dataset.board)) d.open = true; });   // a list the reader opened stays open across a sync
+    wireRace(el, data);
   }
   const tabsHtml = (tab) => `<div class="row qtabs" role="tablist"><button class="pill${tab === 'board' ? '' : ' active'}" data-qtab="quests" role="tab" aria-selected="${tab !== 'board'}">🎯 Quests</button><button class="pill${tab === 'board' ? ' active' : ''}" data-qtab="board" role="tab" aria-selected="${tab === 'board'}">🏆 Scoreboard</button></div>`;
   function wireTabs(el) { el.querySelectorAll('[data-qtab]').forEach((b) => b.onclick = () => { S.questTab = b.dataset.qtab; el.innerHTML = ''; renderQuests(); window.scrollTo(0, 0); }); }
@@ -1086,5 +1232,5 @@ window.Quests = (() => {
   return { QUESTS, CITY_EMOJI, CITY_KEY, CITIES, dayCity, daysBetween, state, reload, label, setActive, complete, undo, addFood, approve, approveAll, badges,
     checkNewBadges, checkLevelUp, renderQuests, renderPassport, settingsCard, wireSettings, refreshTop, celebrate, reset, startSync, mergeRemote, mine,
     role, setRole, isParentDevice, isGrandDevice, isGuest, isWatcher, forgetFaces, avatarList, avatarPickHtml, roleCard, wireRole, pendingAll, view, points, LEVELS, level, face, glyph, setFact, getFact, factsByPrefix, onFacts, visiblePlayers, addDays, syncText,
-    arrivals, stampCity, stampsReady, wipeStories, storiesWipedAt: () => swipeT(state()), cardStatus, cardStatuses, requestCard, approveCard };
+    arrivals, stampCity, stampsReady, wipeStories, storiesWipedAt: () => swipeT(state()), race: () => raceData(state(), currentContext()), cardStatus, cardStatuses, requestCard, approveCard };
 })();

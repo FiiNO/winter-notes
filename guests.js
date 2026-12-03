@@ -27,8 +27,9 @@ window.Guests = (() => {
   const MAX_TEXT = 280, MAX_NAME = 24, MAX_FACTS = 300, MAX_DOC = 65536, MAX_VALUE = 2048, MAX_DEVICES = 100, MAX_USERS = 8;
   const MAX_KNOWN = 24;                    // people one phone is known by on a family phone, past and present (the phone itself allows MAX_USERS at a time)
   const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029\ufeff]/g;   // marks that turn the reading direction round: a name must not scramble the line it stands in, or its "guest" tag
-  const OWN_KEY = 'follow:v1', SNAP_KEY = 'guests:snap';
-  const G = { on: false, snap: {}, passes: {}, fresh: false, write: true, own: null, users: {}, cmts: [], cache: {}, listeners: [], saving: null, loaded: false, told: {} };
+  const OWN_KEY = 'follow:v1', SNAP_KEY = 'guests:snap', ACK_KEY = 'follow:sent';
+  const SETTLE = 180000;                   // the relay's network may take a minute to show everywhere what one place took: no second thoughts before three
+  const G = { ack: null, on: false, snap: {}, passes: {}, fresh: false, write: true, own: null, users: {}, cmts: [], cache: {}, listeners: [], saving: null, loaded: false, told: {} };
 
   const rnd = (n) => { const a = crypto.getRandomValues(new Uint8Array(n)), abc = 'abcdefghijklmnopqrstuvwxyz0123456789'; let s = ''; for (let i = 0; i < n; i++) s += abc[a[i] % 36]; return s; };
   const changed = (why) => { if (window.Quests && Quests.forgetFaces) Quests.forgetFaces(); for (const fn of G.listeners) { try { fn(why); } catch (e) { /* a listener's own problem */ } } };
@@ -37,7 +38,7 @@ window.Guests = (() => {
   const devOf = (p) => { const m = UID.exec(String(p || '')); return m ? m[1] : ''; };
 
   /* ---------------------------------------------------------------- what the relay says the guests wrote */
-  function clean(guests) {                 // only the two kinds of fact, each under its own phone's id, within the relay's own limits
+  function clean(guests, own) {            // only the two kinds of fact, each under its own phone's id, within the relay's own limits. own: this phone's kept copy, not the relay's answer
     const out = {}; let n = 0;
     for (const gdev of Object.keys(guests || {})) {
       const doc = guests[gdev], facts = doc && doc.facts;
@@ -54,6 +55,7 @@ window.Guests = (() => {
         keep[k] = { v: f.v, t: f.t };
       }
       out[gdev] = { facts: keep, at: +doc.at || 0, pass: typeof doc.pass === 'string' && /^[0-9a-f]{64}$/.test(doc.pass) ? doc.pass : '' };
+      if (own && doc.held) out[gdev].held = 1;
     }
     return out;
   }
@@ -61,7 +63,12 @@ window.Guests = (() => {
     extra = extra || {};
     let touched = false;
     if (guests && typeof guests === 'object') {
-      const next = clean(guests), a = JSON.stringify(next);
+      const next = clean(guests);
+      if (!G.on) {                                                         // v63: the relay leaves a blocked phone out of its answers (and keeps what it wrote, for the day it is let back in). A family phone keeps its last copy, so the Guests card can still say whose phone is blocked
+        const b = blocks();
+        for (const d of Object.keys(G.snap)) if (!next[d] && b.devs[d]) next[d] = { facts: G.snap[d].facts, at: G.snap[d].at, pass: G.snap[d].pass, held: 1 };
+      }
+      const a = JSON.stringify(next);
       if (a !== G.snapJson) { G.snap = next; G.snapJson = a; touched = true; saveSnap(); }
     }
     if (extra.passes && typeof extra.passes === 'object') {
@@ -83,7 +90,7 @@ window.Guests = (() => {
     if (G.on) loadOwn();
     try {
       const s = typeof kvGet === 'function' ? await kvGet(SNAP_KEY) : null;
-      if (s && s.snap && !G.snapJson) { G.snap = clean(s.snap); G.snapJson = JSON.stringify(G.snap); G.passes = s.passes || {}; if (G.on && s.write === false) G.write = false; }
+      if (s && s.snap && !G.snapJson) { G.snap = clean(s.snap, true); G.snapJson = JSON.stringify(G.snap); G.passes = s.passes || {}; if (G.on && s.write === false) G.write = false; }
     } catch (e) { /* nothing kept yet */ }
     G.loaded = true;
     changed('load');
@@ -152,8 +159,9 @@ window.Guests = (() => {
     Quests.setFact('gblock|' + c.id, { on: 1 });
   }
   function tell(gdev, on) {                // the relay refuses that phone's writes, or takes them again
-    const known = G.snap[gdev] && G.snap[gdev].pass, list = known ? [known] : livePasses();
-    if (!list.length) return Promise.reject(new Error('The relay has not been reached yet.'));
+    const known = G.snap[gdev] && G.snap[gdev].pass, ended = known && G.fresh && !G.passes[known];   // the pass that phone came in on is no longer among the relay's: guest access was ended, and perhaps opened anew
+    const list = known && !ended ? [known] : livePasses();
+    if (!list.length) return !on && G.fresh ? Promise.resolve([]) : Promise.reject(new Error('The relay has not been reached yet.'));   // letting back in with no pass left: nothing at the relay to lift
     return Promise.all(list.map((p) => relay(`${p}/block/${gdev}`, { on: !!on })));
   }
   function blockDevice(gdev, on) {         // everything from one guest phone, and nothing more from it; `on` false lets it back
@@ -172,7 +180,7 @@ window.Guests = (() => {
     if (G.on || !window.Quests || !Quests.isParentDevice || !Quests.isParentDevice() || !relayOn()) return;
     const b = blocks();
     for (const gdev of Object.keys(G.snap)) {
-      if (!b.devs[gdev] || !G.snap[gdev].pass || G.told[gdev]) continue;
+      if (!b.devs[gdev] || !G.snap[gdev].pass || G.told[gdev] || G.snap[gdev].held) continue;   // held: the relay no longer lists it, so it has heard
       G.told[gdev] = 1;                                                   // once per session is plenty
       relay(`${G.snap[gdev].pass}/block/${gdev}`, { on: true }).catch(() => { delete G.told[gdev]; });
     }
@@ -198,6 +206,8 @@ window.Guests = (() => {
     if (!o || !GDEV.test(o.gdev || '')) o = { gdev: 'g' + rnd(16), n: 0, active: '', facts: {} };
     o.facts = o.facts && typeof o.facts === 'object' ? o.facts : {};
     G.own = o; saveOwn();
+    let a = null; try { a = JSON.parse(localStorage.getItem(ACK_KEY) || 'null'); } catch (e) { a = null; }
+    G.ack = a && typeof a.s === 'string' ? a : null;
   }
   function saveOwn() { try { localStorage.setItem(OWN_KEY, JSON.stringify(G.own)); } catch (e) { if (window.logErr) logErr('guest list not saved: ' + ((e && e.message) || e)); } }
   const gdev = () => (G.own ? G.own.gdev : '');
@@ -262,7 +272,29 @@ window.Guests = (() => {
     if (!G.own || !canWrite()) return null;
     return G.own.facts;
   }
-  function forget() { try { localStorage.removeItem(OWN_KEY); } catch (e) { /* blocked */ } G.own = null; G.snap = {}; G.snapJson = ''; G.users = {}; G.cmts = []; G.cache = {}; return typeof kvDel === 'function' ? kvDel(SNAP_KEY).catch(() => {}) : Promise.resolve(); }
+  /* v63: has the relay got this phone's list? The relay allows a pass only so many guest writes a day, and until now a
+     guest's phone sent its whole list every time the app was opened. Now it remembers a short mark of the list the relay
+     last took (which facts, and the time on each) and sends again only when its list no longer matches that mark. The
+     relay's own answer is checked as well: if, three minutes or more after a send, the relay shows something else for
+     this phone, the list is sent once more, and only once for the same answer, so a relay that keeps showing something
+     else (this phone is blocked there, say) is not sent the same list over and over. */
+  function fnv(s) { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36); }
+  function sign(facts) { const ks = Object.keys(facts || {}).sort(); return ks.length + ':' + fnv(ks.map((k) => k + '@' + (facts[k] ? facts[k].t : '')).join('\n')); }
+  function saveAck() { try { localStorage.setItem(ACK_KEY, JSON.stringify(G.ack)); } catch (e) { /* then the list is sent once more at the next opening */ } }
+  function sent(s) { G.ack = { s: String(s), at: Date.now(), fix: G.ack && G.ack.fix ? G.ack.fix : '' }; saveAck(); }   // sync.js, when the relay has taken the list (or there was nothing to tell it)
+  function pending(listed) {               // sync.js. listed: what the relay shows for this phone (null: nothing); left out when the relay has not been asked yet
+    if (!G.own) return false;
+    const cur = sign(G.own.facts);
+    if (!G.ack) return Object.keys(G.own.facts).length > 0;                // never sent: only something to send if there is something
+    if (G.ack.s !== cur) return true;
+    if (listed === undefined) return false;
+    const there = sign(listed && listed.facts);
+    if (there === cur) { if (G.ack.fix) { G.ack.fix = ''; saveAck(); } return false; }
+    if (Date.now() - (+G.ack.at || 0) < SETTLE || G.ack.fix === there) return false;
+    G.ack.fix = there; saveAck();
+    return true;
+  }
+  function forget() { try { localStorage.removeItem(OWN_KEY); localStorage.removeItem(ACK_KEY); } catch (e) { /* blocked */ } G.ack = null; G.own = null; G.snap = {}; G.snapJson = ''; G.users = {}; G.cmts = []; G.cache = {}; return typeof kvDel === 'function' ? kvDel(SNAP_KEY).catch(() => {}) : Promise.resolve(); }
 
   /* ---------------------------------------------------------------- a guest phone: who is here (the row across the top, the card in Settings) */
   function chipsHtml() {                   // like the player row on the family's Quests: tap a face to be that person
@@ -303,6 +335,6 @@ window.Guests = (() => {
   }
 
   return { init, apply, warm, comments, onChange, isId, devOf, user, nameOf, faceOf, tag, hideComment, blockDevice, pause, paused, summary,
-    get on() { return G.on; }, gdev, hasUsers, usersHere, activeId, setActive, canWrite, whyNot, addComment, removeComment, mine, forget, saveUser, removeUser,
+    get on() { return G.on; }, gdev, hasUsers, usersHere, activeId, setActive, canWrite, whyNot, addComment, removeComment, mine, pending, sign, sent, forget, saveUser, removeUser,
     chipsHtml, wireChips, openUser, settingsCard, MAX_TEXT, MAX_USERS };
 })();

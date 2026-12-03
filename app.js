@@ -916,7 +916,7 @@ function renderGuestHome() {
   html += dayStrip(ctx) + installStrip();
   html += `<div class="tiles">`;
   const nu = nextUp(ctx);
-  if (nu) html += `<button class="tile ht wide nextup${nu.mins <= 90 ? ' soon' : ''}" data-next="${esc(nu.screen)}" data-next-id="${esc(nu.id)}"><span class="ico">${nu.icon}</span><span class="tt">Next up · ${esc(untilText(nu.mins))}</span><span class="ts">${esc(nu.title)}</span><span class="ts small">${esc(nu.sub)}</span></button>`;
+  if (nu) html += `<button class="tile ht wide nextup${nu.mins <= 90 ? ' soon' : ''}" data-next="${esc(nu.screen)}" data-next-id="${esc(nu.id)}"><span class="ico">${nu.icon}</span><span class="tt">Next up · ${esc(untilText(nu.mins, nu.days, nu.date))}</span><span class="ts">${esc(nu.title)}</span><span class="ts small">${esc(nu.sub)}</span></button>`;
   if (ctx.stay) html += `<button class="tile ht t1" data-go="stays"><span class="ico">🛏️</span><span class="tt">Tonight</span><span class="ts">${esc(ctx.stay.property)}</span><span class="ts small">${esc(ctx.stay.city)}</span></button>`;
   else if (!ctx.before) html += `<button class="tile ht t1" data-go="moves"><span class="ico">✈️</span><span class="tt">Tonight</span><span class="ts">In the air or between beds · see Moves</span></button>`;
   if (nm) {
@@ -962,7 +962,7 @@ function renderHome() {
   const landed = Quests.stampsReady(ctx);        // we have landed somewhere and nobody has stamped the passport yet
   if (landed.length) html += `<button class="tile ht wide stampt" data-go="passport"><span class="ico">${Quests.CITY_EMOJI[landed[0]] || '🛬'}</span><span class="tt">We made it to ${esc(landed.join(' and '))}!</span><span class="ts">Tap to stamp the passport${Quests.isParentDevice() ? '' : ' (Mum or Dad say yes)'}</span></button>`;
   const nu = nextUp(ctx);
-  if (nu) html += `<button class="tile ht wide nextup${nu.mins <= 90 ? ' soon' : ''}" data-next="${esc(nu.screen)}" data-next-id="${esc(nu.id)}"><span class="ico">${nu.icon}</span><span class="tt">Next up · ${esc(untilText(nu.mins))}</span><span class="ts">${esc(nu.title)}</span><span class="ts small">${esc(nu.sub)}</span></button>`;
+  if (nu) html += `<button class="tile ht wide nextup${nu.mins <= 90 ? ' soon' : ''}" data-next="${esc(nu.screen)}" data-next-id="${esc(nu.id)}"><span class="ico">${nu.icon}</span><span class="tt">Next up · ${esc(untilText(nu.mins, nu.days, nu.date))}</span><span class="ts">${esc(nu.title)}</span><span class="ts small">${esc(nu.sub)}</span></button>`;
   const fly = flyingSoon();
   if (fly && parentish) html += `<button class="tile ht wide t8" data-fly="1"><span class="ico">🛫</span><span class="tt">Flying ${esc(fly)}: ready for airplane mode?</span><span class="ts small">Check what this phone has saved</span></button>`;
   if (ctx.stay) {
@@ -1008,23 +1008,33 @@ function minutesUntil(date, hhmm, tz) {
   if (!t || !now) return null;
   return Quests.daysBetween(localDate(tz), date) * 1440 + (+t[1] * 60 + +t[2]) - (+now[1] * 60 + +now[2]);
 }
-function untilText(m) {
+/* v63 (3 Dec 2026; Andy, in Whistler on Thursday afternoon: "why does next move say tomorrow? It's on Saturday"). It
+   said "tomorrow" for anything 24 to 48 hours away, and Saturday 13:00 is 47 hours after Thursday 14:26. A day is a day
+   on the calendar of the place it happens in, not 24 hours: the day after today is "tomorrow", and anything later is
+   named by its weekday. */
+function untilText(m, days, date) {
   if (m <= 0) return 'now';
   if (m < 60) return `in ${m} min`;
   if (m < 1440) { const h = Math.floor(m / 60), r = m % 60; return `in ${h} h${r ? ' ' + r + ' min' : ''}`; }
-  return m < 2880 ? 'tomorrow' : `in ${Math.floor(m / 1440)} days`;
+  if (days === undefined) days = Math.floor(m / 1440);
+  if (days <= 1) return 'tomorrow';
+  let wd = ''; try { wd = date ? new Date(date + 'T12:00:00Z').toLocaleDateString('en-AU', { weekday: 'long', timeZone: 'UTC' }) : ''; } catch (e) { wd = ''; }
+  return wd || `in ${days} days`;
 }
 function nextUp(ctx) {
   const F = S.family, out = [];
-  const add = (mins, icon, title, sub, screen, id) => { if (mins !== null && mins >= -5) out.push({ mins, icon, title, sub, screen, id }); };
+  const add = (date, hhmm, tz, icon, title, sub, screen, id) => {           // date and time on the clock of the place (tz) it happens in
+    const mins = minutesUntil(date, hhmm, tz);
+    if (mins !== null && mins >= -5) out.push({ mins, days: Quests.daysBetween(localDate(tz), date), date, icon, title, sub, screen, id });
+  };
   for (const s of F.stays) {
     const tz = tzOf(s.city), ld = localDate(tz);
-    if (s.checkout_date === ld) add(minutesUntil(ld, s.checkout_by, tz), '🧳', `Check out of ${s.property}`, `by ${s.checkout_by}`, 'stays', 'stay-' + s.n);
-    if (s.checkin_date === ld) add(minutesUntil(ld, s.checkin_from, tz), '🛏️', `Check in at ${s.property}`, `from ${s.checkin_from}`, 'stays', 'stay-' + s.n);
+    if (s.checkout_date === ld) add(ld, s.checkout_by, tz, '🧳', `Check out of ${s.property}`, `by ${s.checkout_by}`, 'stays', 'stay-' + s.n);
+    if (s.checkin_date === ld) add(ld, s.checkin_from, tz, '🛏️', `Check in at ${s.property}`, `from ${s.checkin_from}`, 'stays', 'stay-' + s.n);
   }
   const nm = nextMove();
-  if (nm) add(minutesUntil(nm.date, nm.depart, tzOf(placeCity(nm.frm))), moveGlyph(nm.mode), `${nm.carrier.split('·')[0].trim()} to ${nm.to}`, `leaves ${nm.frm} at ${nm.depart}`, 'moves', 'move-' + F.moves.indexOf(nm));
-  for (const e of eventsOn(ctx.date)) add(minutesUntil(ctx.date, e.time, ctx.tz), '🎟️', e.event, `at ${e.time}${e.venue ? ' · ' + e.venue : ''}`, 'days', 'day-' + ctx.date);
+  if (nm) add(nm.date, nm.depart, tzOf(placeCity(nm.frm)), moveGlyph(nm.mode), `${nm.carrier.split('·')[0].trim()} to ${nm.to}`, `leaves ${nm.frm} at ${nm.depart}`, 'moves', 'move-' + F.moves.indexOf(nm));
+  for (const e of eventsOn(ctx.date)) add(ctx.date, e.time, ctx.tz, '🎟️', e.event, `at ${e.time}${e.venue ? ' · ' + e.venue : ''}`, 'days', 'day-' + ctx.date);
   out.sort((a, b) => a.mins - b.mins);
   return out.length && out[0].mins <= 2880 ? out[0] : null;
 }

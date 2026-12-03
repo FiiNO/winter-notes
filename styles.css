@@ -1084,3 +1084,40 @@ details.card.brow > summary::-webkit-details-marker { display: none; }
 .brow .blist .bwhen { flex: 0 0 auto; margin-left: 8px; text-align: right; }
 .brow .bbadges { margin: 4px 0 2px; }
 .brow .bbadges .sticker { margin: 3px 4px 3px 0; }
+/* the race (v63): the points graph under the scoreboard. Line colours go with the person; they are the first four of a
+   palette checked for colour-blind readers on these two card colours (light #FFFFFF, dark #1D1D30). The face at the head
+   of each line, ringed in its colour, says whose it is, so nobody has to tell the colours apart. */
+:root { --race-1: #257de0; --race-2: #f47230; --race-3: #00b894; --race-4: #f2a600; --race-5: #ee7fac; --race-6: #008a17; --race-7: #6a4ce2; --race-8: #ec4647; }
+:root[data-theme="dark"] { --race-1: #338ced; --race-2: #e76624; --race-3: #00a888; --race-4: #d28e05; --race-5: #e24d8b; --race-6: #0aac23; --race-7: #9887ef; --race-8: #eb6263; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --race-1: #338ced; --race-2: #e76624; --race-3: #00a888; --race-4: #d28e05; --race-5: #e24d8b; --race-6: #0aac23; --race-7: #9887ef; --race-8: #eb6263; }
+}
+.race { padding-bottom: 8px; }
+.race-top { display: flex; align-items: center; }
+.race-top .h3 { flex: 1 1 auto; margin: 0; }
+.race-play { min-height: 40px; }
+.race-when { margin: 8px 0 2px; font-weight: 800; }
+.race-read { display: flex; flex-wrap: wrap; margin: 0 -4px 4px; }
+.race-chip { display: flex; align-items: center; box-sizing: border-box; width: 50%; min-width: 0; padding: 3px 10px 3px 4px; }
+.race-key { flex: 0 0 auto; width: 14px; height: 4px; margin-right: 6px; border-radius: 2px; background: var(--c); }
+.race-chip .face { flex: 0 0 auto; margin-right: 6px; font-size: 1.25em; }
+.race-nm { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 0.9em; font-weight: 700; color: var(--muted); }
+.race-chip b { flex: 0 0 auto; margin-left: 6px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.race-plot { position: relative; height: 280px; border-radius: 12px; outline: none; cursor: crosshair; touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+.race-plot:focus-visible { box-shadow: 0 0 0 3px var(--link); }
+.race-area { position: absolute; top: 24px; right: 24px; bottom: 30px; left: 42px; }
+.race-grid { position: absolute; left: 0; right: -10px; height: 1px; background: var(--border); }
+.race-grid.base { background: var(--muted); opacity: 0.6; }
+.race-yl { position: absolute; left: -42px; width: 36px; transform: translateY(-50%); text-align: right; font-size: 0.72em; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+.race-xl { position: absolute; top: 100%; margin-top: 9px; transform: translateX(-50%); white-space: nowrap; font-size: 0.72em; font-weight: 700; color: var(--muted); }
+.race-svg { position: absolute; top: 0; left: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.race-svg polyline { fill: none; stroke-width: 2.5px; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.race-svg.ghost { opacity: 0.3; }
+.race-svg.bold { transition: clip-path var(--race-ms, 0.16s) linear, -webkit-clip-path var(--race-ms, 0.16s) linear; }
+.race-cross { position: absolute; top: -14px; bottom: 0; width: 1px; margin-left: -0.5px; background: var(--muted); opacity: 0.6; pointer-events: none; transition: left var(--race-ms, 0.16s) linear; }
+.race-dot { position: absolute; box-sizing: border-box; width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 2px solid var(--card); border-radius: 50%; background: var(--c); pointer-events: none; transition: left var(--race-ms, 0.16s) linear, top var(--race-ms, 0.16s) linear; }
+.race-face { position: absolute; z-index: 2; display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 30px; height: 30px; margin: -15px 0 0 -15px; border: 2.5px solid var(--c); border-radius: 50%; background: var(--card); font-size: 16px; line-height: 1; pointer-events: none; transition: left var(--race-ms, 0.16s) linear, top var(--race-ms, 0.16s) linear; }
+.race-hint { margin: 2px 0 0; }
+@media (min-width: 600px) { .race-chip { width: 25%; } .race-plot { height: 320px; } }
+@media (prefers-reduced-motion: reduce) { html:not([data-fx="on"]) :is(.race-svg.bold, .race-cross, .race-dot, .race-face) { transition: none; } }
+html[data-fx="off"] :is(.race-svg.bold, .race-cross, .race-dot, .race-face) { transition: none; }

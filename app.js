@@ -916,7 +916,7 @@ function renderGuestHome() {
   html += dayStrip(ctx) + installStrip();
   html += `<div class="tiles">`;
   const nu = nextUp(ctx);
-  if (nu) html += `<button class="tile ht wide nextup${nu.mins <= 90 ? ' soon' : ''}" data-next="${esc(nu.screen)}" data-next-id="${esc(nu.id)}"><span class="ico">${nu.icon}</span><span class="tt">Next up · ${esc(untilText(nu.mins, nu.days, nu.date))}</span><span class="ts">${esc(nu.title)}</span><span class="ts small">${esc(nu.sub)}</span></button>`;
+  html += nextUpTile(nu);
   if (ctx.stay) html += `<button class="tile ht t1" data-go="stays"><span class="ico">🛏️</span><span class="tt">Tonight</span><span class="ts">${esc(ctx.stay.property)}</span><span class="ts small">${esc(ctx.stay.city)}</span></button>`;
   else if (!ctx.before) html += `<button class="tile ht t1" data-go="moves"><span class="ico">✈️</span><span class="tt">Tonight</span><span class="ts">In the air or between beds · see Moves</span></button>`;
   if (nm) {
@@ -962,7 +962,7 @@ function renderHome() {
   const landed = Quests.stampsReady(ctx);        // we have landed somewhere and nobody has stamped the passport yet
   if (landed.length) html += `<button class="tile ht wide stampt" data-go="passport"><span class="ico">${Quests.CITY_EMOJI[landed[0]] || '🛬'}</span><span class="tt">We made it to ${esc(landed.join(' and '))}!</span><span class="ts">Tap to stamp the passport${Quests.isParentDevice() ? '' : ' (Mum or Dad say yes)'}</span></button>`;
   const nu = nextUp(ctx);
-  if (nu) html += `<button class="tile ht wide nextup${nu.mins <= 90 ? ' soon' : ''}" data-next="${esc(nu.screen)}" data-next-id="${esc(nu.id)}"><span class="ico">${nu.icon}</span><span class="tt">Next up · ${esc(untilText(nu.mins, nu.days, nu.date))}</span><span class="ts">${esc(nu.title)}</span><span class="ts small">${esc(nu.sub)}</span></button>`;
+  html += nextUpTile(nu);
   const fly = flyingSoon();
   if (fly && parentish) html += `<button class="tile ht wide t8" data-fly="1"><span class="ico">🛫</span><span class="tt">Flying ${esc(fly)}: ready for airplane mode?</span><span class="ts small">Check what this phone has saved</span></button>`;
   if (ctx.stay) {
@@ -1001,8 +1001,13 @@ function renderHome() {
   Journal.fill(el);                                // the little print on the Postcards tile (17 Nov 2026)
 }
 /* ---- "next up" on Home (21 Nov 2026): the next thing with a clock on it, and how long until then
-   A check-out or a check-in today, the next move, an event today: the soonest of them, if it is within two days. Times
-   are read on the clock of the place they happen in. The tile is redrawn with Home every minute (clockTick). */
+   What is still to come today: a check-out, a check-in, an event, a move that leaves today. The soonest of them, counted
+   down. Times are read on the clock of the place they happen in. The tile is redrawn with Home every minute (clockTick).
+   v64 (4 Dec 2026; Andy, with Thursday's Home in front of him: "Shouldn't next up have details for our next day? Or why
+   do we have a next up and next move?"). With nothing on the clock it used to fall back to the next move, up to two days
+   off, so on a quiet day "Next up" and "Next move" were the same bus twice. Now, once today has nothing left on the
+   clock, "Next up" is tomorrow: that day's plan from the itinerary, with whatever has a time on it, and it opens that
+   day. The next leg of the trip is "Next move" and nothing else. */
 function minutesUntil(date, hhmm, tz) {
   const t = String(hhmm || '').match(/(\d{1,2}):(\d{2})/), now = String(localTime(tz)).match(/(\d{1,2}):(\d{2})/);
   if (!t || !now) return null;
@@ -1033,10 +1038,35 @@ function nextUp(ctx) {
     if (s.checkin_date === ld) add(ld, s.checkin_from, tz, '🛏️', `Check in at ${s.property}`, `from ${s.checkin_from}`, 'stays', 'stay-' + s.n);
   }
   const nm = nextMove();
-  if (nm) add(nm.date, nm.depart, tzOf(placeCity(nm.frm)), moveGlyph(nm.mode), `${nm.carrier.split('·')[0].trim()} to ${nm.to}`, `leaves ${nm.frm} at ${nm.depart}`, 'moves', 'move-' + F.moves.indexOf(nm));
+  if (nm) add(nm.date, nm.depart, tzOf(placeCity(nm.frm)), moveGlyph(nm.mode), `${String(nm.carrier || '').split('·')[0].trim()} to ${nm.to}`, `leaves ${nm.frm} at ${nm.depart}`, 'moves', 'move-' + F.moves.indexOf(nm));
   for (const e of eventsOn(ctx.date)) add(ctx.date, e.time, ctx.tz, '🎟️', e.event, `at ${e.time}${e.venue ? ' · ' + e.venue : ''}`, 'days', 'day-' + ctx.date);
   out.sort((a, b) => a.mins - b.mins);
-  return out.length && out[0].mins <= 2880 ? out[0] : null;
+  const now = out.filter((o) => o.days <= 0 || o.mins <= 180)[0];           // today; or a move in the small hours of tomorrow, three hours off or less
+  if (now) { now.label = untilText(now.mins, now.days, now.date); now.soon = now.mins <= 90; return now; }
+  return nextDay(ctx);
+}
+/* Tomorrow, for the tile: the plan as the itinerary has it, and under it what has a time on it, in the order of the
+   clock. Nothing is worked out here that the Days screen does not already show. */
+function nextDay(ctx) {
+  const F = S.family, date = Quests.addDays(ctx.date, 1), day = dayOf(date);
+  if (!day) return null;                                                     // the day before the trip it is day one; after the last day there is none
+  const bits = [], at = (t) => (String(t || '').match(/\d{1,2}:\d{2}/) || ['99:99'])[0].padStart(5, '0');
+  const tie = (t) => String(t).replace(/ /g, '\u00a0');                       // a short piece stays on one line: the row breaks between pieces, not inside "in from 15:00"
+  for (const s of F.stays || []) {
+    if (s.checkout_date === date && s.checkout_by) bits.push([at(s.checkout_by), tie(`🧳 out by ${s.checkout_by}`)]);
+    if (s.checkin_date === date && s.checkin_from) bits.push([at(s.checkin_from), tie(`🛏️ in from ${s.checkin_from}`)]);
+  }
+  for (const m of F.moves || []) if (m.date === date) bits.push([at(m.depart), tie(`${moveGlyph(m.mode)} ${m.depart ? m.depart + ' ' : ''}to`) + ' ' + (moveCity(m.to) || m.to)]);
+  for (const e of eventsOn(date)) bits.push([at(e.time), tie(`🎟️ ${e.time || ''}`.trim()) + ' ' + e.event]);
+  bits.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const mins = minutesUntil(date, '00:00', ctx.tz);
+  return { day: date, mins: mins === null ? 1440 : mins, days: 1, date, icon: '🌅', title: day.plan || day.where || '', sub: bits.map((b) => b[1]).join(' · '), warn: day.heads_up || '',
+    label: 'tomorrow, ' + fmtDate(date).replace(',', ''), soon: false, screen: 'days', id: 'day-' + date };
+}
+function nextUpTile(nu) {
+  if (!nu) return '';
+  const go = nu.day ? `data-day="${esc(nu.day)}"` : `data-next="${esc(nu.screen)}" data-next-id="${esc(nu.id)}"`;
+  return `<button class="tile ht wide nextup${nu.soon ? ' soon' : ''}${nu.day ? ' day' : ''}" ${go}><span class="ico">${nu.icon}</span><span class="tt">Next up · ${esc(nu.label)}</span><span class="ts plan">${esc(nu.title)}</span>${nu.sub ? `<span class="ts small">${esc(nu.sub)}</span>` : ''}${nu.warn ? `<span class="ts small">⚠️ ${esc(nu.warn)}</span>` : ''}</button>`;
 }
 /* ---- "Ready to fly?" (21 Nov 2026): what this phone has saved, looked at while there is still internet
    The Book has it always; Home offers it when the next move is a flight within a day and a half. Each line is a check

@@ -978,6 +978,8 @@ details.card.dayrow.past > summary::before { margin-right: 8px; }
 .dayflag { font-size: 0.9em; }
 .tile.nextup { background: var(--card); border: 3px solid var(--city); color: var(--text); }
 .tile.nextup.soon { background: var(--red); border-color: var(--red); color: #fff; }
+/* v64: when "Next up" is tomorrow, the plan is cut at three lines (a tap opens the whole day); "Today" below keeps its plan in full */
+.tile.nextup.day .ts.plan { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .booksearch { margin: 0 0 12px; }
 .booksearch .input { width: 100%; }
 .hitcount { margin: 0 0 8px; }

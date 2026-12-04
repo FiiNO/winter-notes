@@ -256,7 +256,7 @@ async function onMoveEnd() {
   const ov = overviewFor(c.lng);
   const outside = !want;
   S.container.querySelector('#map-outside').classList.toggle('hidden', !outside);
-  if (outside) S.container.querySelector('#map-outside a').href = `https://www.google.com/maps/@${c.lat.toFixed(5)},${c.lng.toFixed(5)},${Math.round(S.map.getZoom())}z`;
+  if (outside) S.container.querySelector('#map-outside a').href = gmapsView(c.lat, c.lng, Math.round(S.map.getZoom()));   // app.js: with our pins and the train lines where that switch is on (29 Nov 2026)
   if ((want && (!S.activePack || want.name !== S.activePack.name)) || (ov && (!S.overview || ov.name !== S.overview.name))) {
     S.switching = true;
     if (want) S.activePack = want;

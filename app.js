@@ -53,6 +53,7 @@ const settings = {
   get readerMode() { return localStorage.getItem('readerMode') === '1'; }, set readerMode(v) { localStorage.setItem('readerMode', v ? '1' : '0'); },
   get autoFamily() { return localStorage.getItem('autoFamily') === '1'; }, set autoFamily(v) { localStorage.setItem('autoFamily', v ? '1' : '0'); },
   get bigText() { return localStorage.getItem('bigText') === '1'; }, set bigText(v) { localStorage.setItem('bigText', v ? '1' : '0'); applyBigText(); },
+  get ourPins() { return localStorage.getItem('ourPins') === '1'; }, set ourPins(v) { localStorage.setItem('ourPins', v ? '1' : '0'); },   // 29 Nov 2026: Google Maps opens with our own pins (mapButtons)
   get sound() { return FX.soundOn(); }, set sound(v) { FX.setSound(!!v); if (v) FX.sound('yes'); },   // 3 Nov 2026: the few synthesised sound effects (fx.js)
   get lite() { return isLite(); }, set lite(v) { localStorage.setItem('lite', v ? '1' : '0'); location.reload(); },   // 6 Nov 2026: light mode is decided at load (compat.js); the switch pins it for this device
 };
@@ -97,20 +98,42 @@ function kv(rows) {
    with no internet behind it still says it is online; now the app asks for itself (Net, below) and the button follows.
    Google Earth, for a look at the building, shows only while there is internet. */
 const MAP_GO = ['🗺️ Google Maps', '🗺️ Organic Maps (offline)'];
+/* Our own pins inside Google Maps (29 Nov 2026, Andy: "I want to have our pins overlaid with the public transport layers...
+   can this be opened when clicking the google map link from the app?"). The trip's pins also live in a Google "My Maps"
+   map in a parent's Google account. Its id travels in the sealed family data (trip.my_map.id, from extra.yaml) and is never
+   written in this file. With the Settings switch on, the Google Maps button opens Google Maps at the place with that map
+   drawn over it and the Public transport layer on. Google Maps draws EITHER its own red marker (with Directions) OR a My
+   Map from one link, not both (tried 29 Nov 2026: the My Map part is dropped), and this link form is not one of Google's
+   documented ones. So the documented link stays right beside it as "This place only". The switch is per device and off
+   until someone turns it on: the map is private, and a phone whose Google Maps is not signed in to an account that can
+   see it gets no pins. */
+function myMapId() {
+  const id = String((((S.family || {}).trip || {}).my_map || {}).id || '');
+  return /^[\w-]{10,80}$/.test(id) ? id : '';
+}
+function ourPinsOn() { return settings.ourPins && !!myMapId(); }
+function gmapsView(lat, lon, zoom) {                 // Google Maps at a spot with no marker of its own (map.js uses it too)
+  const at = `https://www.google.com/maps/@${(+lat).toFixed(6)},${(+lon).toFixed(6)},${zoom}z`;
+  return ourPinsOn() ? `${at}/data=!4m2!6m1!1s${myMapId()}!5m1!1e2` : at;   // !4m2!6m1!1s<id> = the My Map, !5m1!1e2 = Public transport
+}
 function mapButtons(lat, lon, label) {
   const q = `${(+lat).toFixed(6)},${(+lon).toFixed(6)}`, n = encodeURIComponent(label || 'Here');
-  const gm = `https://www.google.com/maps/search/?api=1&query=${q}`, om = `om://map?v=1&ll=${q}&n=${n}`, on = Net.on, blank = ' target="_blank" rel="noopener"';
+  const plain = `https://www.google.com/maps/search/?api=1&query=${q}`, pins = ourPinsOn(), gm = pins ? gmapsView(lat, lon, 16) : plain;
+  const om = `om://map?v=1&ll=${q}&n=${n}`, on = Net.on, blank = ' target="_blank" rel="noopener"';
   Net.wanted();
-  return `<a class="btn primary mapgo" href="${on ? gm : om}" data-gm="${gm}" data-om="${om}"${on ? blank : ''}>${MAP_GO[on ? 0 : 1]}</a>` +
+  return `<a class="btn primary mapgo" href="${on ? gm : om}" data-gm="${gm}" data-om="${om}" data-plain="${plain}" data-ll="${q}"${on ? blank : ''}>${MAP_GO[on ? 0 : 1]}</a>` +
+    `<a class="btn mapplain${on && pins ? '' : ' hidden'}" href="${plain}" target="_blank" rel="noopener">📍 This place only</a>` +
     `<a class="btn mapearth${on ? '' : ' hidden'}" href="https://earth.google.com/web/search/${q}" target="_blank" rel="noopener">Google Earth</a>`;
 }
-function syncMapButtons() {                          // the connection changed: every map button on the page swaps with it
-  const on = Net.on;
+function syncMapButtons() {                          // the connection changed, or the "our pins" switch: every map button on the page follows
+  const on = Net.on, pins = ourPinsOn();
   document.querySelectorAll('a.mapgo').forEach((a) => {
+    if (a.dataset.ll) { const ll = a.dataset.ll.split(','); a.dataset.gm = pins ? gmapsView(ll[0], ll[1], 16) : a.dataset.plain; }
     a.href = on ? a.dataset.gm : a.dataset.om; a.textContent = MAP_GO[on ? 0 : 1];
     if (on) { a.target = '_blank'; a.rel = 'noopener'; } else { a.removeAttribute('target'); a.removeAttribute('rel'); }
   });
   document.querySelectorAll('a.mapearth').forEach((a) => a.classList.toggle('hidden', !on));
+  document.querySelectorAll('a.mapplain').forEach((a) => a.classList.toggle('hidden', !(on && pins)));
 }
 /* Is there really internet? navigator.onLine only knows whether the phone is connected to something. So the app fetches its
    own small version.json past the cache (sw.js lets "probe=" requests straight through to the network) and reads it: a
@@ -916,7 +939,7 @@ function renderGuestHome() {
   html += dayStrip(ctx) + installStrip();
   html += `<div class="tiles">`;
   const nu = nextUp(ctx);
-  if (nu) html += `<button class="tile ht wide nextup${nu.mins <= 90 ? ' soon' : ''}" data-next="${esc(nu.screen)}" data-next-id="${esc(nu.id)}"><span class="ico">${nu.icon}</span><span class="tt">Next up · ${esc(untilText(nu.mins, nu.days, nu.date))}</span><span class="ts">${esc(nu.title)}</span><span class="ts small">${esc(nu.sub)}</span></button>`;
+  html += nextUpTile(nu);
   if (ctx.stay) html += `<button class="tile ht t1" data-go="stays"><span class="ico">🛏️</span><span class="tt">Tonight</span><span class="ts">${esc(ctx.stay.property)}</span><span class="ts small">${esc(ctx.stay.city)}</span></button>`;
   else if (!ctx.before) html += `<button class="tile ht t1" data-go="moves"><span class="ico">✈️</span><span class="tt">Tonight</span><span class="ts">In the air or between beds · see Moves</span></button>`;
   if (nm) {
@@ -962,7 +985,7 @@ function renderHome() {
   const landed = Quests.stampsReady(ctx);        // we have landed somewhere and nobody has stamped the passport yet
   if (landed.length) html += `<button class="tile ht wide stampt" data-go="passport"><span class="ico">${Quests.CITY_EMOJI[landed[0]] || '🛬'}</span><span class="tt">We made it to ${esc(landed.join(' and '))}!</span><span class="ts">Tap to stamp the passport${Quests.isParentDevice() ? '' : ' (Mum or Dad say yes)'}</span></button>`;
   const nu = nextUp(ctx);
-  if (nu) html += `<button class="tile ht wide nextup${nu.mins <= 90 ? ' soon' : ''}" data-next="${esc(nu.screen)}" data-next-id="${esc(nu.id)}"><span class="ico">${nu.icon}</span><span class="tt">Next up · ${esc(untilText(nu.mins, nu.days, nu.date))}</span><span class="ts">${esc(nu.title)}</span><span class="ts small">${esc(nu.sub)}</span></button>`;
+  html += nextUpTile(nu);
   const fly = flyingSoon();
   if (fly && parentish) html += `<button class="tile ht wide t8" data-fly="1"><span class="ico">🛫</span><span class="tt">Flying ${esc(fly)}: ready for airplane mode?</span><span class="ts small">Check what this phone has saved</span></button>`;
   if (ctx.stay) {
@@ -1001,8 +1024,13 @@ function renderHome() {
   Journal.fill(el);                                // the little print on the Postcards tile (17 Nov 2026)
 }
 /* ---- "next up" on Home (21 Nov 2026): the next thing with a clock on it, and how long until then
-   A check-out or a check-in today, the next move, an event today: the soonest of them, if it is within two days. Times
-   are read on the clock of the place they happen in. The tile is redrawn with Home every minute (clockTick). */
+   What is still to come today: a check-out, a check-in, an event, a move that leaves today. The soonest of them, counted
+   down. Times are read on the clock of the place they happen in. The tile is redrawn with Home every minute (clockTick).
+   v64 (4 Dec 2026; Andy, with Thursday's Home in front of him: "Shouldn't next up have details for our next day? Or why
+   do we have a next up and next move?"). With nothing on the clock it used to fall back to the next move, up to two days
+   off, so on a quiet day "Next up" and "Next move" were the same bus twice. Now, once today has nothing left on the
+   clock, "Next up" is tomorrow: that day's plan from the itinerary, with whatever has a time on it, and it opens that
+   day. The next leg of the trip is "Next move" and nothing else. */
 function minutesUntil(date, hhmm, tz) {
   const t = String(hhmm || '').match(/(\d{1,2}):(\d{2})/), now = String(localTime(tz)).match(/(\d{1,2}):(\d{2})/);
   if (!t || !now) return null;
@@ -1033,10 +1061,36 @@ function nextUp(ctx) {
     if (s.checkin_date === ld) add(ld, s.checkin_from, tz, '🛏️', `Check in at ${s.property}`, `from ${s.checkin_from}`, 'stays', 'stay-' + s.n);
   }
   const nm = nextMove();
-  if (nm) add(nm.date, nm.depart, tzOf(placeCity(nm.frm)), moveGlyph(nm.mode), `${nm.carrier.split('·')[0].trim()} to ${nm.to}`, `leaves ${nm.frm} at ${nm.depart}`, 'moves', 'move-' + F.moves.indexOf(nm));
+  if (nm) add(nm.date, nm.depart, tzOf(placeCity(nm.frm)), moveGlyph(nm.mode), `${String(nm.carrier || '').split('·')[0].trim()} to ${nm.to}`, `leaves ${nm.frm} at ${nm.depart}`, 'moves', 'move-' + F.moves.indexOf(nm));
   for (const e of eventsOn(ctx.date)) add(ctx.date, e.time, ctx.tz, '🎟️', e.event, `at ${e.time}${e.venue ? ' · ' + e.venue : ''}`, 'days', 'day-' + ctx.date);
   out.sort((a, b) => a.mins - b.mins);
-  return out.length && out[0].mins <= 2880 ? out[0] : null;
+  const now = out.filter((o) => o.days <= 0 || o.mins <= 180)[0];           // today; or a move in the small hours of tomorrow, three hours off or less
+  if (now) { now.label = untilText(now.mins, now.days, now.date); now.soon = now.mins <= 90; return now; }
+  return nextDay(ctx);
+}
+/* Tomorrow, for the tile: the plan as the itinerary has it, and under it what has a time on it, in the order of the
+   clock. Nothing is worked out here that the Days screen does not already show. */
+function nextDay(ctx) {
+  const F = S.family, date = Quests.addDays(ctx.date, 1), day = dayOf(date);
+  if (!day) return null;                                                     // the day before the trip it is day one; after the last day there is none
+  const bits = [], at = (t) => (String(t || '').match(/\d{1,2}:\d{2}/) || ['99:99'])[0].padStart(5, '0');
+  const first = (t) => (String(t || '').match(/\d{1,2}:\d{2}/) || [String(t || '')])[0];   // "16:00–23:00" is "from 16:00" on this line; the Stays card has the whole window
+  const tie = (t) => String(t).replace(/ /g, '\u00a0');                       // a short piece stays on one line: the row breaks between pieces, not inside "in from 15:00"
+  for (const s of F.stays || []) {
+    if (s.checkout_date === date && s.checkout_by) bits.push([at(s.checkout_by), tie(`🧳 out by ${first(s.checkout_by)}`)]);
+    if (s.checkin_date === date && s.checkin_from) bits.push([at(s.checkin_from), tie(`🛏️ in from ${first(s.checkin_from)}`)]);
+  }
+  for (const m of F.moves || []) if (m.date === date) bits.push([at(m.depart), tie(`${moveGlyph(m.mode)} ${m.depart ? m.depart + ' ' : ''}to`) + ' ' + (moveCity(m.to) || m.to)]);
+  for (const e of eventsOn(date)) bits.push([at(e.time), tie(`🎟️ ${e.time || ''}`.trim()) + ' ' + e.event]);
+  bits.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const mins = minutesUntil(date, '00:00', ctx.tz);
+  return { day: date, mins: mins === null ? 1440 : mins, days: 1, date, icon: '🌅', title: day.plan || day.where || '', sub: bits.map((b) => b[1]).join(' · '), warn: day.heads_up || '',
+    label: 'tomorrow, ' + fmtDate(date).replace(',', ''), soon: false, screen: 'days', id: 'day-' + date };
+}
+function nextUpTile(nu) {
+  if (!nu) return '';
+  const go = nu.day ? `data-day="${esc(nu.day)}"` : `data-next="${esc(nu.screen)}" data-next-id="${esc(nu.id)}"`;
+  return `<button class="tile ht wide nextup${nu.soon ? ' soon' : ''}${nu.day ? ' day' : ''}" ${go}><span class="ico">${nu.icon}</span><span class="tt">Next up · ${esc(nu.label)}</span><span class="ts plan">${esc(nu.title)}</span>${nu.sub ? `<span class="ts small">${esc(nu.sub)}</span>` : ''}${nu.warn ? `<span class="ts small">⚠️ ${esc(nu.warn)}</span>` : ''}</button>`;
 }
 /* ---- "Ready to fly?" (21 Nov 2026): what this phone has saved, looked at while there is still internet
    The Book has it always; Home offers it when the next move is a flight within a day and a half. Each line is a check
@@ -1667,6 +1721,7 @@ function renderSettings() {
     ${setup ? Quests.roleCard() : ''}
     ${grand && !setup ? '' : `<div class="card"><div class="h3">This device</div>
       ${grand ? '' : switchRow('readerMode', 'Reader mode: hide the Vault (for the iPad)')}
+      ${grand || !myMapId() ? '' : switchRow('ourPins', 'Google Maps opens with our pins and the train lines') + '<p class="small muted">Only where this device\'s Google Maps is signed in to the Google account that owns our pin map, or to one it is shared with. Anywhere else, leave it off.</p>'}
       ${switchRow('autoFamily', 'Open the family view without a PIN on this device')}
       ${switchRow('lite', 'Light mode: no animations, globe or map (older or small tablets)')}
       <button class="btn block" id="opt-forget">Forget this device (wipe stored keys, PINs and quest scores)</button></div>`}
@@ -1683,6 +1738,7 @@ function renderSettings() {
   root.querySelectorAll('[data-switch]').forEach((b) => b.onclick = () => {
     const opt = b.dataset.switch; settings[opt] = !settings[opt];
     if (opt === 'readerMode') { renderBook(); if (settings.readerMode) lockVault(); }
+    if (opt === 'ourPins') syncMapButtons();         // the buttons already on the page change over (the Map screen is never drawn twice)
     redraw();
   });
   const fg = $('#opt-forget'); if (fg) fg.onclick = () => { if (confirm(forgetQuestion())) forgetDevice(); };

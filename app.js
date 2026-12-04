@@ -1051,10 +1051,11 @@ function nextDay(ctx) {
   const F = S.family, date = Quests.addDays(ctx.date, 1), day = dayOf(date);
   if (!day) return null;                                                     // the day before the trip it is day one; after the last day there is none
   const bits = [], at = (t) => (String(t || '').match(/\d{1,2}:\d{2}/) || ['99:99'])[0].padStart(5, '0');
+  const first = (t) => (String(t || '').match(/\d{1,2}:\d{2}/) || [String(t || '')])[0];   // "16:00–23:00" is "from 16:00" on this line; the Stays card has the whole window
   const tie = (t) => String(t).replace(/ /g, '\u00a0');                       // a short piece stays on one line: the row breaks between pieces, not inside "in from 15:00"
   for (const s of F.stays || []) {
-    if (s.checkout_date === date && s.checkout_by) bits.push([at(s.checkout_by), tie(`🧳 out by ${s.checkout_by}`)]);
-    if (s.checkin_date === date && s.checkin_from) bits.push([at(s.checkin_from), tie(`🛏️ in from ${s.checkin_from}`)]);
+    if (s.checkout_date === date && s.checkout_by) bits.push([at(s.checkout_by), tie(`🧳 out by ${first(s.checkout_by)}`)]);
+    if (s.checkin_date === date && s.checkin_from) bits.push([at(s.checkin_from), tie(`🛏️ in from ${first(s.checkin_from)}`)]);
   }
   for (const m of F.moves || []) if (m.date === date) bits.push([at(m.depart), tie(`${moveGlyph(m.mode)} ${m.depart ? m.depart + ' ' : ''}to`) + ' ' + (moveCity(m.to) || m.to)]);
   for (const e of eventsOn(date)) bits.push([at(e.time), tie(`🎟️ ${e.time || ''}`.trim()) + ' ' + e.event]);

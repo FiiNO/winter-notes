@@ -53,6 +53,7 @@ const settings = {
   get readerMode() { return localStorage.getItem('readerMode') === '1'; }, set readerMode(v) { localStorage.setItem('readerMode', v ? '1' : '0'); },
   get autoFamily() { return localStorage.getItem('autoFamily') === '1'; }, set autoFamily(v) { localStorage.setItem('autoFamily', v ? '1' : '0'); },
   get bigText() { return localStorage.getItem('bigText') === '1'; }, set bigText(v) { localStorage.setItem('bigText', v ? '1' : '0'); applyBigText(); },
+  get ourPins() { return localStorage.getItem('ourPins') === '1'; }, set ourPins(v) { localStorage.setItem('ourPins', v ? '1' : '0'); },   // 29 Nov 2026: Google Maps opens with our own pins (mapButtons)
   get sound() { return FX.soundOn(); }, set sound(v) { FX.setSound(!!v); if (v) FX.sound('yes'); },   // 3 Nov 2026: the few synthesised sound effects (fx.js)
   get lite() { return isLite(); }, set lite(v) { localStorage.setItem('lite', v ? '1' : '0'); location.reload(); },   // 6 Nov 2026: light mode is decided at load (compat.js); the switch pins it for this device
 };
@@ -97,20 +98,42 @@ function kv(rows) {
    with no internet behind it still says it is online; now the app asks for itself (Net, below) and the button follows.
    Google Earth, for a look at the building, shows only while there is internet. */
 const MAP_GO = ['🗺️ Google Maps', '🗺️ Organic Maps (offline)'];
+/* Our own pins inside Google Maps (29 Nov 2026, Andy: "I want to have our pins overlaid with the public transport layers...
+   can this be opened when clicking the google map link from the app?"). The trip's pins also live in a Google "My Maps"
+   map in a parent's Google account. Its id travels in the sealed family data (trip.my_map.id, from extra.yaml) and is never
+   written in this file. With the Settings switch on, the Google Maps button opens Google Maps at the place with that map
+   drawn over it and the Public transport layer on. Google Maps draws EITHER its own red marker (with Directions) OR a My
+   Map from one link, not both (tried 29 Nov 2026: the My Map part is dropped), and this link form is not one of Google's
+   documented ones. So the documented link stays right beside it as "This place only". The switch is per device and off
+   until someone turns it on: the map is private, and a phone whose Google Maps is not signed in to an account that can
+   see it gets no pins. */
+function myMapId() {
+  const id = String((((S.family || {}).trip || {}).my_map || {}).id || '');
+  return /^[\w-]{10,80}$/.test(id) ? id : '';
+}
+function ourPinsOn() { return settings.ourPins && !!myMapId(); }
+function gmapsView(lat, lon, zoom) {                 // Google Maps at a spot with no marker of its own (map.js uses it too)
+  const at = `https://www.google.com/maps/@${(+lat).toFixed(6)},${(+lon).toFixed(6)},${zoom}z`;
+  return ourPinsOn() ? `${at}/data=!4m2!6m1!1s${myMapId()}!5m1!1e2` : at;   // !4m2!6m1!1s<id> = the My Map, !5m1!1e2 = Public transport
+}
 function mapButtons(lat, lon, label) {
   const q = `${(+lat).toFixed(6)},${(+lon).toFixed(6)}`, n = encodeURIComponent(label || 'Here');
-  const gm = `https://www.google.com/maps/search/?api=1&query=${q}`, om = `om://map?v=1&ll=${q}&n=${n}`, on = Net.on, blank = ' target="_blank" rel="noopener"';
+  const plain = `https://www.google.com/maps/search/?api=1&query=${q}`, pins = ourPinsOn(), gm = pins ? gmapsView(lat, lon, 16) : plain;
+  const om = `om://map?v=1&ll=${q}&n=${n}`, on = Net.on, blank = ' target="_blank" rel="noopener"';
   Net.wanted();
-  return `<a class="btn primary mapgo" href="${on ? gm : om}" data-gm="${gm}" data-om="${om}"${on ? blank : ''}>${MAP_GO[on ? 0 : 1]}</a>` +
+  return `<a class="btn primary mapgo" href="${on ? gm : om}" data-gm="${gm}" data-om="${om}" data-plain="${plain}" data-ll="${q}"${on ? blank : ''}>${MAP_GO[on ? 0 : 1]}</a>` +
+    `<a class="btn mapplain${on && pins ? '' : ' hidden'}" href="${plain}" target="_blank" rel="noopener">📍 This place only</a>` +
     `<a class="btn mapearth${on ? '' : ' hidden'}" href="https://earth.google.com/web/search/${q}" target="_blank" rel="noopener">Google Earth</a>`;
 }
-function syncMapButtons() {                          // the connection changed: every map button on the page swaps with it
-  const on = Net.on;
+function syncMapButtons() {                          // the connection changed, or the "our pins" switch: every map button on the page follows
+  const on = Net.on, pins = ourPinsOn();
   document.querySelectorAll('a.mapgo').forEach((a) => {
+    if (a.dataset.ll) { const ll = a.dataset.ll.split(','); a.dataset.gm = pins ? gmapsView(ll[0], ll[1], 16) : a.dataset.plain; }
     a.href = on ? a.dataset.gm : a.dataset.om; a.textContent = MAP_GO[on ? 0 : 1];
     if (on) { a.target = '_blank'; a.rel = 'noopener'; } else { a.removeAttribute('target'); a.removeAttribute('rel'); }
   });
   document.querySelectorAll('a.mapearth').forEach((a) => a.classList.toggle('hidden', !on));
+  document.querySelectorAll('a.mapplain').forEach((a) => a.classList.toggle('hidden', !(on && pins)));
 }
 /* Is there really internet? navigator.onLine only knows whether the phone is connected to something. So the app fetches its
    own small version.json past the cache (sw.js lets "probe=" requests straight through to the network) and reads it: a
@@ -1698,6 +1721,7 @@ function renderSettings() {
     ${setup ? Quests.roleCard() : ''}
     ${grand && !setup ? '' : `<div class="card"><div class="h3">This device</div>
       ${grand ? '' : switchRow('readerMode', 'Reader mode: hide the Vault (for the iPad)')}
+      ${grand || !myMapId() ? '' : switchRow('ourPins', 'Google Maps opens with our pins and the train lines') + '<p class="small muted">Only where this device\'s Google Maps is signed in to the Google account that owns our pin map, or to one it is shared with. Anywhere else, leave it off.</p>'}
       ${switchRow('autoFamily', 'Open the family view without a PIN on this device')}
       ${switchRow('lite', 'Light mode: no animations, globe or map (older or small tablets)')}
       <button class="btn block" id="opt-forget">Forget this device (wipe stored keys, PINs and quest scores)</button></div>`}
@@ -1714,6 +1738,7 @@ function renderSettings() {
   root.querySelectorAll('[data-switch]').forEach((b) => b.onclick = () => {
     const opt = b.dataset.switch; settings[opt] = !settings[opt];
     if (opt === 'readerMode') { renderBook(); if (settings.readerMode) lockVault(); }
+    if (opt === 'ourPins') syncMapButtons();         // the buttons already on the page change over (the Map screen is never drawn twice)
     redraw();
   });
   const fg = $('#opt-forget'); if (fg) fg.onclick = () => { if (confirm(forgetQuestion())) forgetDevice(); };

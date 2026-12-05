@@ -61,7 +61,8 @@ window.Quests = (() => {
     } catch (err) { ok = true; }
     return (drawn[e] = ok);
   }
-  const STAND_IN = { '🧳': '💼', '🪟': '🏠', '🫣': '🙈', '🦝': '🐻', '🦫': '🐹', '🥯': '🍩', '🥿': '👟', '🧱': '🏯', '🫕': '🧀', '🪧': '📣', '🛝': '🎠', '🧮': '🔢', '🥭': '🍍', '🪜': '⛰️', '🥾': '👟', '🧭': '⚓', '🦸': '💪' };
+  const STAND_IN = { '🧳': '💼', '🪟': '🏠', '🫣': '🙈', '🦝': '🐻', '🦫': '🐹', '🥯': '🍩', '🥿': '👟', '🧱': '🏯', '🫕': '🧀', '🪧': '📣', '🛝': '🎠', '🧮': '🔢', '🥭': '🍍', '🪜': '⛰️', '🥾': '👟', '🧭': '⚓', '🦸': '💪',
+    '🦭': '🐬', '🪿': '🦆', '🐦‍⬛': '🐦', '🦦': '🐹', '🦢': '🦆', '🐻‍❄️': '🐻', '🪼': '🐙', '🪙': '💰', '🦥': '🐒', '🪱': '🐍', '🐕‍🦺': '🐕', '🦤': '🐦' };   // v66: the animals
   const glyph = (e) => (drawable(e) ? e : (STAND_IN[e] || '⭐'));   // the quest, level, badge and stamp pictures go through this once, at load
   const avatarsOk = () => AVATARS.filter(emojiOk);
   const DEFAULT_AVATAR = { Andrew: '🕵️', Sarah: '🌟', Vince: '🦖', Drew: '🦄', Grandma: '👵', Grandpa: '👴' };
@@ -69,10 +70,18 @@ window.Quests = (() => {
   const GRANDS = 'Grandparents';                              // the one author on that phone (3 Nov 2026): a ❤️ or a reply is from "Grandma and Grandpa", both faces, no "I'm Grandma" to tap first
   const DISPLAY = { Andrew: 'Dad', Sarah: 'Mum' };          // the parents; everyone else is a kid
   // [points, name, glyph, colour]: the glyph is also the mini badge in the corner of every face (3 Nov 2026), so each level has its own
-  const LEVELS = [[0, 'Rookie', '🥾', '#8D99AE'], [100, 'Explorer', '🗺️', '#2A9D8F'], [250, 'Adventurer', '🎒', '#FF7A00'], [500, 'Navigator', '🧭', '#3A86FF'], [900, 'Globetrotter', '🌏', '#06D6A0'], [1500, 'Legend', '👑', '#FFB703']];
+  /* v66 (5 Dec 2026; Andy, day 6 of 39 with all four already Navigators: "Make it a bit harder to level up"). At that pace the
+     leader was a Legend by about day 14 with nothing left to climb. Everything up to Globetrotter stays where it was, so nobody
+     loses a level they hold; Legend moves from 1,500 to 3,000 with two new levels on the way. */
+  const LEVELS = [[0, 'Rookie', '🥾', '#8D99AE'], [100, 'Explorer', '🗺️', '#2A9D8F'], [250, 'Adventurer', '🎒', '#FF7A00'], [500, 'Navigator', '🧭', '#3A86FF'], [900, 'Globetrotter', '🌏', '#06D6A0'],
+    [1500, 'Trailblazer', '⛰️', '#E5534B'], [2200, 'Voyager', '🚀', '#9B5DE5'], [3000, 'Legend', '👑', '#FFB703']];
   const FOOD_PTS = 10;
 
-  /* kind: food · explore · helper · words · travel · daily. where: a city, 'any' (whole trip), 'home' (before we go).
+  /* kind: food · explore · helper · words · travel · daily · animal. where: a city, 'any' (whole trip), 'home' (before we go).
+     v66: kind 'animal' is the animal spotting set (Andy: "additional challenges… specifically around spotting animals"). They have
+     their own heading on the Quests screen and their own two badges, and they stay out of a city's champion badge: that badge
+     must not get harder for a place already played, nor hang on the luck of seeing a hawk. animal: true marks an older quest
+     about a live animal: it keeps its kind, points and place in its city's champion, and joins the set for the heading and the badges.
      A kid's tick on any quest waits for a parent's ✓ (Andy, 1 Nov: "parent approval for most of the kids' challenges");
      auto: true lets a quest count at once on the kids' device (the diary and the postcard: a post never waits). Parent ticks never wait.
      write: true marks a quest that is ticked by writing a postcard (journal.js addPost): its row offers "Write" in place of "Done!". */
@@ -106,7 +115,7 @@ window.Quests = (() => {
     { id: 'canada-line', e: '🚆', t: 'Ride the Canada Line', pts: 15, where: 'Vancouver', kind: 'explore' },
     { id: 'nanaimo', e: '🍫', t: 'Eat a Nanaimo bar', pts: 15, where: 'Vancouver', kind: 'food' },
     { id: 'seaplane', e: '🛩️', t: 'Watch a sea plane take off', pts: 10, where: 'Vancouver', kind: 'explore' },
-    { id: 'aquarium', e: '🐙', t: 'Find an octopus at the aquarium', pts: 15, where: 'Vancouver', kind: 'explore' },
+    { id: 'aquarium', e: '🐙', t: 'Find an octopus at the aquarium', pts: 15, where: 'Vancouver', kind: 'explore', animal: true },
     { id: 'capilano', e: '🌉', t: 'Cross the Capilano bridge', pts: 25, where: 'Vancouver', kind: 'explore' },
     // Whistler
     { id: 'gondola', e: '🚡', t: 'Ride the Peak 2 Peak gondola', pts: 25, where: 'Whistler', kind: 'explore' },
@@ -120,13 +129,13 @@ window.Quests = (() => {
     { id: 'cn-tower', e: '🗼', t: 'Go up the CN Tower', pts: 25, where: 'Toronto', kind: 'explore' },
     { id: 'glass-floor', e: '🫣', t: 'Stand on the glass floor', pts: 20, where: 'Toronto', kind: 'explore' },
     { id: 'dino', e: '🦕', t: 'Find the biggest dinosaur at the ROM', pts: 15, where: 'Toronto', kind: 'explore' },
-    { id: 'raccoon', e: '🦝', t: 'Spot a raccoon (Toronto\'s unofficial mascot)', pts: 15, where: 'Toronto', kind: 'explore' },
+    { id: 'raccoon', e: '🦝', t: 'Spot a raccoon (Toronto\'s unofficial mascot)', pts: 15, where: 'Toronto', kind: 'explore', animal: true },
     { id: 'streetcar', e: '🚋', t: 'Ride a streetcar', pts: 10, where: 'Toronto', kind: 'explore' },
     { id: 'peameal', e: '🥪', t: 'Eat a peameal bacon sandwich', pts: 15, where: 'Toronto', kind: 'food' },
     { id: 'raptors', e: '🏀', t: 'Cheer at a Raptors game', pts: 25, where: 'Toronto', kind: 'explore' },
     { id: 'niagara', e: '🌈', t: 'See Niagara Falls lit up', pts: 30, where: 'Toronto', kind: 'explore' },
     { id: 'eh', e: '🍁', t: 'Say "eh" to a Canadian', pts: 10, where: 'Toronto', kind: 'words' },
-    { id: 'zoo', e: '🐧', t: 'Find the penguins at the zoo', pts: 15, where: 'Toronto', kind: 'explore' },
+    { id: 'zoo', e: '🐧', t: 'Find the penguins at the zoo', pts: 15, where: 'Toronto', kind: 'explore', animal: true },
     { id: 'beavertail', e: '🦫', t: 'Eat a BeaverTail pastry', pts: 15, where: 'Toronto', kind: 'food' },
     // New York
     { id: 'rink', e: '⛸️', t: 'Skate at Rockefeller Center', pts: 30, where: 'New York', kind: 'explore' },
@@ -143,7 +152,7 @@ window.Quests = (() => {
     { id: 'order-fr', e: '🗣️', t: 'Order something in French', pts: 25, where: 'Montréal', kind: 'words' },
     { id: 'poutine', e: '🍟', t: 'Eat poutine', pts: 15, where: 'Montréal', kind: 'food' },
     { id: 'bagel', e: '🥯', t: 'Try a Montréal bagel', pts: 15, where: 'Montréal', kind: 'food' },
-    { id: 'biodome', e: '🐧', t: 'See the penguins at the Biodôme', pts: 20, where: 'Montréal', kind: 'explore' },
+    { id: 'biodome', e: '🐧', t: 'See the penguins at the Biodôme', pts: 20, where: 'Montréal', kind: 'explore', animal: true },
     { id: 'habs', e: '🏒', t: 'Cheer at the hockey', pts: 25, where: 'Montréal', kind: 'explore' },
     { id: 'old-montreal', e: '🏰', t: 'Walk Old Montréal in the snow', pts: 15, where: 'Montréal', kind: 'explore' },
     { id: 'taffy', e: '🍁', t: 'Maple taffy on snow', pts: 15, where: 'Montréal', kind: 'food' },
@@ -185,14 +194,14 @@ window.Quests = (() => {
     { id: 'new-film', e: '🎬', t: 'Watch a film you have never seen', pts: 10, where: 'any', kind: 'travel' },
     { id: 'flyover', e: '🎢', t: 'FlyOver Canada', pts: 20, where: 'Vancouver', kind: 'explore' },
     { id: 'robson-rink', e: '⛸️', t: 'Skate at Robson Square', pts: 20, where: 'Vancouver', kind: 'explore' },
-    { id: 'eagle', e: '🦅', t: 'Spot a bald eagle', pts: 15, where: 'Vancouver', kind: 'explore' },
+    { id: 'eagle', e: '🦅', t: 'Spot a bald eagle', pts: 15, where: 'Vancouver', kind: 'explore', animal: true },
     { id: 'granville', e: '🛝', t: 'Granville Island Kids Market', pts: 15, where: 'Vancouver', kind: 'explore' },
     { id: 'maple-cookie', e: '🍪', t: 'Try a maple cookie', pts: 10, where: 'Vancouver', kind: 'food' },
     { id: 'toboggan', e: '🛷', t: 'Toboggan run', pts: 15, where: 'Whistler', kind: 'explore' },
     { id: 'magic-castle', e: '🏰', t: 'Magic Castle play area', pts: 10, where: 'Whistler', kind: 'explore' },
     { id: 'bear-sign', e: '🐻', t: 'Find a bear warning sign (the bears are asleep for winter)', pts: 10, where: 'Whistler', kind: 'explore' },
     { id: 'fondue', e: '🫕', t: 'Fondue or raclette dinner', pts: 15, where: 'Whistler', kind: 'food' },
-    { id: 'sharks', e: '🦈', t: "Ripley's shark tunnel", pts: 15, where: 'Toronto', kind: 'explore' },
+    { id: 'sharks', e: '🦈', t: "Ripley's shark tunnel", pts: 15, where: 'Toronto', kind: 'explore', animal: true },
     { id: 'xmas-market', e: '🎄', t: 'Christmas market', pts: 15, where: 'Toronto', kind: 'explore' },
     { id: 'casa-loma', e: '🏰', t: 'Casa Loma lights', pts: 15, where: 'Toronto', kind: 'explore' },
     { id: 'toronto-sign', e: '🪧', t: 'Photo at the TORONTO sign', pts: 10, where: 'Toronto', kind: 'explore' },
@@ -207,7 +216,8 @@ window.Quests = (() => {
     { id: 'snowplough', e: '❄️', t: 'Spot a snowplough', pts: 10, where: 'Montréal', kind: 'explore' },
     { id: 'croissant', e: '🥐', t: 'Croissant from a boulangerie', pts: 10, where: 'Montréal', kind: 'food' },
     { id: 'au-revoir', e: '👋', t: 'Say "au revoir" when we leave', pts: 10, where: 'Montréal', kind: 'words' },
-    { id: 'panda', e: '🐼', t: 'Panda at Ueno Zoo', pts: 20, where: 'Tokyo', kind: 'explore' },
+    { id: 'panda', e: '🐼', t: 'Panda at Ueno Zoo', pts: 20, where: 'Tokyo', kind: 'explore', retired: true },   // v66: Japan's last pandas went back to China in January 2026; a tick made before still counts
+    { id: 'shoebill', e: '🦤', t: 'Find the shoebill at Ueno Zoo (the bird that stands like a statue)', pts: 20, where: 'Tokyo', kind: 'explore', animal: true },
     { id: 'toilet', e: '🚽', t: 'Press the buttons on a Japanese toilet', pts: 10, where: 'Tokyo', kind: 'explore' },
     { id: 'vending-ten', e: '🧮', t: 'Count ten vending machines in one street', pts: 10, where: 'Tokyo', kind: 'explore' },
     { id: 'chopsticks', e: '🥢', t: 'Use chopsticks for a whole meal', pts: 15, where: 'Tokyo', kind: 'helper' },
@@ -227,11 +237,55 @@ window.Quests = (() => {
     { id: 'flags', e: '🏳️', t: 'Spot five different flags in one day', pts: 10, where: 'any', kind: 'explore' },
     { id: 'carry-bag', e: '🪜', t: 'Carry a bag up the stairs for someone', pts: 10, where: 'any', kind: 'helper' },
     { id: 'new-friend', e: '🤝', t: 'Make a friend who speaks another language', pts: 25, where: 'any', kind: 'words' },
+    // v66: animals to spot, in the order of the trip, then the ones for anywhere
+    { id: 'an-seal', e: '🦭', t: 'Spot a seal from the seawall', pts: 15, where: 'Vancouver', kind: 'animal' },
+    { id: 'an-goose', e: '🪿', t: 'Spot a Canada goose in Canada', pts: 10, where: 'Vancouver', kind: 'animal' },
+    { id: 'an-crows', e: '🐦‍⬛', t: 'Watch the crows fly home at dusk', pts: 15, where: 'Vancouver', kind: 'animal' },
+    { id: 'an-heron', e: '🐦', t: 'Spot a heron standing still in the water', pts: 15, where: 'Vancouver', kind: 'animal' },
+    { id: 'an-otter', e: '🦦', t: 'Watch the sea otters at the aquarium', pts: 15, where: 'Vancouver', kind: 'animal' },
+    { id: 'an-squirrel', e: '🐿️', t: 'Spot a black squirrel', pts: 10, where: 'Toronto', kind: 'animal' },
+    { id: 'an-cardinal', e: '🐦', t: 'Spot a bright red cardinal', pts: 15, where: 'Toronto', kind: 'animal' },
+    { id: 'an-swan', e: '🦢', t: 'Spot a swan on the lake', pts: 15, where: 'Toronto', kind: 'animal' },
+    { id: 'an-bluejay', e: '🐦', t: 'Spot a real blue jay (not the baseball kind)', pts: 20, where: 'Toronto', kind: 'animal' },
+    { id: 'an-polar', e: '🐻‍❄️', t: 'Find the polar bear at the zoo', pts: 15, where: 'Toronto', kind: 'animal' },
+    { id: 'an-jelly', e: '🪼', t: "Watch the jellyfish change colour at Ripley's", pts: 10, where: 'Toronto', kind: 'animal' },
+    { id: 'an-gull', e: '🕊️', t: 'Spot a gull flying through the mist at Niagara', pts: 10, where: 'Toronto', kind: 'animal' },
+    { id: 'an-coins', e: '🪙', t: 'Find the four animals on Canadian coins: loon, polar bear, beaver, caribou', pts: 20, where: 'Toronto', kind: 'animal' },
+    { id: 'an-carriage', e: '🐴', t: 'Spot a carriage horse at Central Park', pts: 10, where: 'New York', kind: 'animal' },
+    { id: 'an-hawk', e: '🦅', t: 'Spot a hawk over Central Park', pts: 20, where: 'New York', kind: 'animal' },
+    { id: 'an-balto', e: '🐺', t: 'Find Balto the sled dog in Central Park (a statue)', pts: 15, where: 'New York', kind: 'animal' },
+    { id: 'an-lions', e: '🦁', t: 'Find the two stone lions outside the Public Library', pts: 15, where: 'New York', kind: 'animal' },
+    { id: 'an-whale', e: '🐋', t: 'Stand under the blue whale at the Natural History Museum', pts: 20, where: 'New York', kind: 'animal' },
+    { id: 'an-rat', e: '🐀', t: 'Spot a subway rat, from a distance', pts: 10, where: 'New York', kind: 'animal' },
+    { id: 'an-sloth', e: '🦥', t: 'Find the sloth at the Biodôme', pts: 20, where: 'Montréal', kind: 'animal' },
+    { id: 'an-beaver', e: '🦫', t: 'Find a real beaver at the Biodôme', pts: 15, where: 'Montréal', kind: 'animal' },
+    { id: 'an-chickadee', e: '🐤', t: 'Spot a chickadee on Mount Royal (tiny, with a black cap)', pts: 15, where: 'Montréal', kind: 'animal' },
+    { id: 'an-crow-jp', e: '🐦‍⬛', t: 'Spot a giant Tokyo crow', pts: 10, where: 'Tokyo', kind: 'animal' },
+    { id: 'an-koi', e: '🐟', t: 'Find koi in a pond', pts: 15, where: 'Tokyo', kind: 'animal' },
+    { id: 'an-zodiac', e: '🐑', t: 'Find the sheep, the animal of the new year, at a shrine', pts: 20, where: 'Tokyo', kind: 'animal' },
+    { id: 'an-komainu', e: '🦁', t: 'Find the two lion-dogs guarding a shrine (one mouth open, one shut)', pts: 15, where: 'Tokyo', kind: 'animal' },
+    { id: 'an-kitsune', e: '🦊', t: 'Find a fox statue at a shrine', pts: 15, where: 'Tokyo', kind: 'animal' },
+    { id: 'an-luckycat', e: '🐱', t: 'Spot a lucky cat waving in a shop', pts: 10, where: 'Tokyo', kind: 'animal' },
+    { id: 'an-shiba', e: '🐕', t: 'Spot a Shiba Inu out for a walk', pts: 15, where: 'Tokyo', kind: 'animal' },
+    { id: 'an-tanuki', e: '🦝', t: 'Find a tanuki statue outside a restaurant (round belly, straw hat)', pts: 15, where: 'Tokyo', kind: 'animal' },
+    { id: 'an-3dcat', e: '🐈', t: 'Wave at the giant 3D cat in Shinjuku', pts: 15, where: 'Tokyo', kind: 'animal' },
+    { id: 'an-eels', e: '🪱', t: 'Find the garden eels at the Skytree aquarium', pts: 15, where: 'Tokyo', kind: 'animal' },
+    { id: 'an-lego', e: '🧱', t: 'Find an animal built from LEGO', pts: 10, where: 'Nagoya', kind: 'animal' },
+    { id: 'an-egret', e: '🦢', t: 'Spot a white egret from the Shinkansen', pts: 15, where: 'Nagoya', kind: 'animal' },
+    { id: 'an-ibis', e: '🗑️', t: 'First "bin chicken" back in Australia', pts: 10, where: 'Cairns', kind: 'animal' },
+    { id: 'an-dawn', e: '🌅', t: 'Hear a curlew or a kookaburra on the first morning home', pts: 15, where: 'Townsville', kind: 'animal' },
+    { id: 'an-dogcoat', e: '🐩', t: 'Spot a dog wearing a coat or boots', pts: 10, where: 'any', kind: 'animal' },
+    { id: 'an-policehorse', e: '🐴', t: 'Spot a police horse', pts: 15, where: 'any', kind: 'animal' },
+    { id: 'an-tracks', e: '🐾', t: 'Find animal tracks in fresh snow', pts: 15, where: 'any', kind: 'animal' },
+    { id: 'an-airportdog', e: '🐕‍🦺', t: 'Spot a working dog at an airport (no patting)', pts: 10, where: 'any', kind: 'animal' },
+    { id: 'an-names', e: '🗣️', t: "Say an animal's name in French and in Japanese", pts: 15, where: 'any', kind: 'animal' },
+    { id: 'an-ten', e: '🔟', t: 'Spot ten different kinds of animal in one day', pts: 20, where: 'any', kind: 'animal' },
   ];
   for (const q of QUESTS) q.e = glyph(q.e);
   for (const l of LEVELS) l[2] = glyph(l[2]);
   for (const k of Object.keys(CITY_EMOJI)) CITY_EMOJI[k] = glyph(CITY_EMOJI[k]);
   const byId = Object.fromEntries(QUESTS.map((q) => [q.id, q]));
+  const isAnimal = (q) => q.kind === 'animal' || !!q.animal;   // v66: the animal spotting set
   const needsVerify = (q) => !!(q && !q.auto);               // a kid's tick waits for a parent unless the quest is auto
 
   /* ---------------------------------------------------------------- people and roles */
@@ -807,6 +861,9 @@ window.Quests = (() => {
     const kindCount = (k) => Object.keys(pl.done).filter((id) => byId[id] && byId[id].kind === k).length;
     for (const [k, n, t, e] of [['words', 5, 'Chatterbox', '🗣️'], ['explore', 10, 'Explorer', '🧭'], ['helper', 5, 'Helper', '🦸'], ['travel', 4, 'Frequent flyer', '✈️']])
       out.push({ id: 'skill-' + k, e: glyph(e), t, kind: 'skill', pts: 30, earned: kindCount(k) >= n, hint: `${Math.min(kindCount(k), n)} of ${n} ${k} quests` });
+    const spotted = Object.keys(pl.done).filter((id) => byId[id] && isAnimal(byId[id])).length;   // v66
+    for (const [n, t, e] of [[10, 'Wildlife spotter', '🔭'], [20, 'Animal expert', '🦁']])
+      out.push({ id: 'animal-' + n, e, t, kind: 'skill', pts: 30, earned: spotted >= n, hint: `${Math.min(spotted, n)} of ${n} animals spotted` });
     const photos = (pl.done.photo || []).length;
     out.push({ id: 'photo-7', e: '📸', t: 'Photo streak', kind: 'skill', pts: 30, earned: photos >= 7, hint: `${Math.min(photos, 7)} of 7 morning photos` });
     // 31 Oct additions: three more milestones, dailies badges, a champion per city, and two big counters
@@ -828,7 +885,7 @@ window.Quests = (() => {
     const diaryDays = (pl.done.diary || []).length;
     out.push({ id: 'story-master', e: '📚', t: 'Story master', kind: 'skill', pts: 40, earned: diaryDays >= 20, hint: `${Math.min(diaryDays, 20)} of 20 pages` });
     for (const c of CHAMPION_CITIES) {
-      const qs = QUESTS.filter((q) => q.where === c && !q.retired), done = qs.filter((q) => doneCount(pl, q.id)).length;
+      const qs = QUESTS.filter((q) => q.where === c && !q.retired && q.kind !== 'animal'), done = qs.filter((q) => doneCount(pl, q.id)).length;   // v66: the animal set is not part of a champion
       out.push({ id: 'champ-' + CITY_KEY[c], e: '🏆', t: `${c} champion`, kind: 'skill', pts: 40, earned: qs.length > 0 && done === qs.length, hint: `${done} of ${qs.length} ${c} quests` });
     }
     const distinct = Object.keys(pl.done).filter((id) => byId[id] && !byId[id].daily).length;
@@ -1099,9 +1156,10 @@ window.Quests = (() => {
     const places = [...citiesForDay(ctx)].filter((c) => c !== 'home');
     const here = ctx.before ? 'Before we go' : `Here in ${places.join(' and ') || ctx.city}`;
     const avail = available(ctx, pl);
-    const todays = avail.filter((q) => q.where !== 'any').concat(avail.filter((q) => q.where === 'any' && q.kind === 'travel'));
+    const todays = avail.filter((q) => q.where !== 'any' && !isAnimal(q)).concat(avail.filter((q) => q.where === 'any' && q.kind === 'travel'));
+    const animals = avail.filter(isAnimal);                    // v66: here and anywhere, under their own heading
     const dailies = avail.filter((q) => q.daily);
-    const helpers = avail.filter((q) => q.where === 'any' && !q.daily && q.kind !== 'travel');
+    const helpers = avail.filter((q) => q.where === 'any' && !q.daily && q.kind !== 'travel' && !isAnimal(q));
     let html = `<h1 class="h1">🏆 Quests</h1>` + tabsHtml('quests');
     if (!role()) html += roleCard();
     html += approvalsCard(st);
@@ -1120,6 +1178,7 @@ window.Quests = (() => {
     const section = (title, list, allDone) => { const left = list.filter((q) => !finished(q)); return list.length ? `<h2 class="h2">${esc(title)}</h2>` + (left.length ? cards(left) : `<p class="small muted alldone">✓ ${esc(allDone)}</p>`) : ''; };
     html += section(here, todays, 'Everything here is done');
     html += section('Every day', dailies, 'All done for today');
+    html += section('🐾 Animals to spot', animals, 'Every animal here is spotted');
     html += section('Any time', helpers, 'All done');
     /* v65 (5 Dec 2026; Andy, a week into the trip: "Why does Brisbane show in 'coming up'"). The list was every place
        but today's, so a place already behind us sat under "Coming up" for the rest of the trip. Now the itinerary sorts

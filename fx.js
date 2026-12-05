@@ -252,7 +252,7 @@ window.FX = (() => {
       `<div class="lu-ribbon">LEVEL UP!</div>` +
       `<div class="lu-av"><span class="face"><span class="fe">${o.avatar || '🙂'}</span>${badge(from, 'old')}${badge(to, 'new')}</span><i class="lu-ring"></i></div>` +
       `<div class="lu-who">${esc(o.who || '')}</div><div class="lu-name">${letters}</div>` +
-      `<div class="lu-ladder"><i class="lu-line"><b style="width:${still ? Math.round((to.idx / top) * 100) : 0}%"></b></i>${steps}</div>` +
+      `<div class="lu-ladder${o.ladder.length > 6 ? ' many' : ''}" style="--n:${o.ladder.length}"><i class="lu-line"><b style="width:${still ? Math.round((to.idx / top) * 100) : 0}%"></b></i>${steps}</div>` +
       `<div class="lu-next">${o.next ? `Next: ${esc(o.next.name)} at ${o.next.pts} pts` : 'Top level!'}</div><div class="bar lu-bar"><i style="width:${still ? o.pctTo : 100}%"></i></div>` +
       `<div class="lu-pts">${still ? o.ptsTo : o.ptsFrom} points</div><div class="shine"></div></div>`;
     el.classList.remove('hidden', 'out'); el.classList.add('show');

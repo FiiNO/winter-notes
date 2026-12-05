@@ -734,15 +734,45 @@ window.Quests = (() => {
     const st = state();
     return badges(view(st, st.active), ctx).filter((b) => b.kind === 'stamp' && b.ready).map((b) => b.t);
   }
-  function citiesForDay(ctx) {          // every place the day touches, in order: airports landed at, the bed, the plan's destination
+  function citiesForDay(ctx) {          // every place the day touches, in order: the bed we woke in (until we leave it), airports landed at, the bed, the plan's destination
     const set = new Set();
     if (ctx.before) set.add('home');
+    /* v65 (5 Dec 2026; Andy, on the morning of the bus out of Whistler, with Whistler folded away under "Coming up").
+       The beds put us in tonight's place from midnight, so on the day we left a place its quests were no longer "here",
+       though the morning was still to be spent there. The place we check out of today is "here" until the move out of
+       it has left, by that move's own clock (app.js moveDeparted); with no move out of it in the list, all day. */
+    if (!ctx.before) for (const s of S.family.stays || []) {
+      if (s.checkout_date !== ctx.date || !CITIES.includes(s.city)) continue;
+      const outs = (S.family.moves || []).filter((m) => m.date === ctx.date && moveCity(m.frm) === s.city);
+      if (!outs.length || outs.some((m) => !moveDeparted(m))) set.add(s.city);
+    }
     for (const c of arrivalsOn()[ctx.date] || []) set.add(c);
     if (!ctx.before && ctx.city && ctx.city !== 'Home') set.add(ctx.city);
     const day = S.family.days.find((d) => d.date === ctx.date);
     if (day) { const c = dayCity(day); if (c !== 'Air' && c !== 'Home') set.add(c); }
     if (ctx.date >= S.family.trip.end) set.add('Townsville');
     return set;
+  }
+
+  /* Every date the itinerary touches each place on (v65): the nights of a stay and the morning we leave it, the place
+     the day's plan ends in (the Nagoya day trip), and the airports we land at (Brisbane, Cairns, Townsville). It comes
+     from the itinerary alone, so it is worked out once per unlock. The Quests screen asks it which of the other places
+     are still ahead and which are behind us. */
+  let touchMemo = null;
+  function cityDates() {
+    if (touchMemo && touchMemo.F === S.family) return touchMemo.out;
+    const F = S.family, out = {}, add = (c, date) => { if (CITIES.includes(c) && date) (out[c] = out[c] || []).push(date); };
+    for (const s of F.stays || []) { if (!s.checkin_date || !s.checkout_date) continue; for (let d = s.checkin_date, n = 0; d <= s.checkout_date && n < 400; d = addDays(d, 1), n++) add(s.city, d); }
+    for (const d of F.days || []) add(dayCity(d), d.date);
+    const arr = arrivalsOn(); for (const date in arr) for (const c of arr[date]) add(c, date);
+    if (F.trip && F.trip.end) add('Townsville', F.trip.end);
+    touchMemo = { F, out };
+    return out;
+  }
+  function citySides(ctx) {             // the places with a visit still to come after today, and the ones only behind us
+    const dates = cityDates(), ahead = new Set(), behind = new Set();
+    for (const c of CITIES) { const ds = dates[c] || []; if (ds.some((d) => d > ctx.date)) ahead.add(c); else if (ds.some((d) => d <= ctx.date)) behind.add(c); }
+    return { ahead, behind };
   }
 
   /* ---------------------------------------------------------------- badges (stamps are automatic by date) */
@@ -1091,8 +1121,16 @@ window.Quests = (() => {
     html += section(here, todays, 'Everything here is done');
     html += section('Every day', dailies, 'All done for today');
     html += section('Any time', helpers, 'All done');
-    const others = CITIES.filter((c) => !citiesForDay(ctx).has(c));
-    html += `<h2 class="h2">Coming up</h2>` + others.map((c) => { const qs = QUESTS.filter((q) => q.where === c && !q.retired), left = qs.filter((q) => !finished(q)); return qs.length ? `<details data-d="${CITY_KEY[c]}"><summary>${CITY_EMOJI[c]} ${esc(c)} <span class="chip">${qs.length - left.length} / ${qs.length}</span></summary>${left.length ? cards(left) : '<p class="small muted alldone">✓ Everything here is done</p>'}</details>` : ''; }).join('');
+    /* v65 (5 Dec 2026; Andy, a week into the trip: "Why does Brisbane show in 'coming up'"). The list was every place
+       but today's, so a place already behind us sat under "Coming up" for the rest of the trip. Now the itinerary sorts
+       them: a place with a visit still to come is "Coming up" (Vancouver and Toronto come round again); a place we have
+       left for good is "Where we have been", with whatever was not ticked still there to tick. */
+    const others = CITIES.filter((c) => !citiesForDay(ctx).has(c)), sides = citySides(ctx);
+    const fold = (c) => { const qs = QUESTS.filter((q) => q.where === c && !q.retired), left = qs.filter((q) => !finished(q)); return qs.length ? `<details data-d="${CITY_KEY[c]}"><summary>${CITY_EMOJI[c]} ${esc(c)} <span class="chip">${qs.length - left.length} / ${qs.length}</span></summary>${left.length ? cards(left) : '<p class="small muted alldone">✓ Everything here is done</p>'}</details>` : ''; };
+    const been = others.filter((c) => sides.behind.has(c)), next = others.filter((c) => !sides.behind.has(c));
+    const folds = (list) => list.map(fold).join('');
+    if (folds(next)) html += `<h2 class="h2">Coming up</h2>` + folds(next);
+    if (folds(been)) html += `<h2 class="h2">Where we have been</h2><p class="small muted beennote">Forgot to tick something? It still counts.</p>` + folds(been);
     const done = QUESTS.filter((q) => finished(q) && !(q.parents && !isParentDevice()));
     if (done.length) {
       const where = (q) => (q.where === 'any' ? (q.daily ? 'Every day (today)' : 'Any time') : q.where === 'home' ? 'Before we go' : q.where);

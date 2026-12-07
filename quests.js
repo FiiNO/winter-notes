@@ -504,6 +504,7 @@ window.Quests = (() => {
   const by = () => (isParentDevice() ? 'parent' : 'kid');
   let fx = null;                        // the card to animate after the next render: { key, cls, float, fcls }
   function complete(player, id, date, quiet) {   // true if this call ticked it. quiet: no party of its own (17 Nov 2026: a postcard ticks two quests and shows one party for both)
+    if (isGuest()) return false;       // v68: nothing is ticked from a guest's phone, and no card is shown for it (put() already wrote nothing)
     const st = state(), q = byId[id]; if (!q) return false;
     const key = tickKey(player, id, q.daily ? date : null);
     if (liveOn(st, key)) return false;
@@ -527,6 +528,7 @@ window.Quests = (() => {
     commit(st); afterChange();
   }
   function addFood(player, what, date) {
+    if (isGuest()) return;             // v68: as above
     const st = state(), who = by();
     put(st, 'food|' + player + '|' + newId(), { on: true, by: who, date, what: String(what || '').slice(0, 60) });
     commit(st);
@@ -774,6 +776,7 @@ window.Quests = (() => {
     afterChange();
   }
   function stampCity(c) {              // the tap on a ready stamp (Passport) or the Home prompt
+    if (isGuest()) return;             // v68: a guest's Passport is for reading; no card, no sound, nothing written
     const st = state(), key = 'stamp|' + CITY_KEY[c], cur = stampItem(st, effective(st), c);
     if (cur && !cur.rejected) return;
     const who = by(), ctx = currentContext();
@@ -1139,11 +1142,14 @@ window.Quests = (() => {
     const ctx = currentContext(), st = state();
     const open = [...el.querySelectorAll('details.brow[open]')].map((d) => d.dataset.board);
     const data = raceData(st, ctx), rows = data.series.map((s) => ({ p: s.p, pts: s.vals[s.vals.length - 1] })).sort((a, b) => b.pts - a.pts);   // equal points stay in the family's order (the sort is stable), as on the scoreboard
-    el.innerHTML = head + `<p class="small muted">${isGuest() ? 'The family\'s quest scores, as they stand. Tap a name to see what they have done.' : 'Everyone\'s points side by side. Tap a name to see what they have done. Nothing here can be changed.'}</p>` + boardHtml(st, ctx) + raceHtml(data, rows) + `<p class="tiny muted" id="sync-line">${esc(syncText())}</p>`;
+    el.innerHTML = head + `<p class="small muted">${isGuest() ? 'The family\'s quest scores, as they stand. Tap a name to see what they have done.' : 'Everyone\'s points side by side. Tap a name to see what they have done. Nothing here can be changed.'}</p>` + boardHtml(st, ctx) +
+      (isGuest() ? `<div class="row"><button class="btn block" data-go-passport>📘 Passport: stamps and badges</button></div>` : '') +   // v68: a guest's way in to the Passport (the family's is on their Quests tab)
+      raceHtml(data, rows) + `<p class="tiny muted" id="sync-line">${esc(syncText())}</p>`;
     /* v63 (Andy: "By default the scoreboard has the leader's completed challenges expanded. I would rather the home
        screen shows the four contestants in one"): every list starts closed, so all the names fit on one screen. */
     el.querySelectorAll('details.brow').forEach((d) => { if (open.includes(d.dataset.board)) d.open = true; });   // a list the reader opened stays open across a sync
     wireRace(el, data);
+    const gp = el.querySelector('[data-go-passport]'); if (gp) gp.onclick = () => show('passport');
   }
   const tabsHtml = (tab) => `<div class="row qtabs" role="tablist"><button class="pill${tab === 'board' ? '' : ' active'}" data-qtab="quests" role="tab" aria-selected="${tab !== 'board'}">🎯 Quests</button><button class="pill${tab === 'board' ? ' active' : ''}" data-qtab="board" role="tab" aria-selected="${tab === 'board'}">🏆 Scoreboard</button></div>`;
   function wireTabs(el) { el.querySelectorAll('[data-qtab]').forEach((b) => b.onclick = () => { S.questTab = b.dataset.qtab; el.innerHTML = ''; renderQuests(); window.scrollTo(0, 0); }); }
@@ -1246,19 +1252,32 @@ window.Quests = (() => {
     if (window.Journal) Journal.refreshBadge();
     afterChange();
   }
+  /* v68 (7 Dec 2026). Andy: "It would be good if guests could also see our passport stamps and badges". A guest's phone
+     opens the Passport from its scoreboard: the same stamps, badges and levels, for whichever of the family is picked at
+     the top. Reading only: a stamp waiting to be tapped is not a button there, and nothing about a parent's ✓ shows.
+     Whose passport is open, and which stamps this phone has already shown, are the phone's own notes, never a family fact. */
   function renderPassport() {
-    const ctx = currentContext(), st = state(), player = st.active, pl = view(st, player);
+    const ctx = currentContext(), st = state(), player = st.active, pl = view(st, player), guest = isGuest();
     const all = badges(pl, ctx), pts = points(pl), lv = level(pts);
     const stamps = all.filter((b) => b.kind === 'stamp'), rest = all.filter((b) => b.kind !== 'stamp');
-    let html = `<h1 class="h1">📘 Passport</h1>` + playerChips(st, ctx);
+    let html = `<h1 class="h1">📘 Passport</h1>` + (guest ? `<p class="small muted">The family's passport, for reading. Tap a name to see their stamps and badges.</p>` : '') + playerChips(st, ctx);
     html += levelCard(player, lv, `${pts} points · ${stamps.filter((b) => b.earned).length} of ${stamps.length} stamps · ${rest.filter((b) => b.earned).length} of ${rest.length} badges`);
     const stampCard = (b, k, extraCls, sub, attr) => `<div class="stampc${extraCls}${b.earned ? ' earned' : ''}" style="--i:${k}" data-badge="${esc(b.id)}"${attr || ''}><span class="se">${b.e}</span><span class="st">${esc(b.t)}</span><span class="sh">${sub}</span>${b.earned ? '<i class="glint"></i>' : ''}</div>`;
-    html += `<h2 class="h2">Stamps</h2><p class="small muted">A stamp opens when we land. Tap it to stamp the passport${isParentDevice() ? '' : ' (Mum or Dad say yes)'}; if nobody does, it stamps itself the next morning.</p><div class="stamps">` + stamps.map((b, k) => stampCard(b, k, ' ' + (CITY_KEY[b.t] || '') + (b.ready ? ' ready' : b.pending ? ' pending' : ''), b.earned ? '✓ ' + esc(fmtDate(b.on || b.opens)) : esc(b.hint), b.ready ? ` data-stamp="${esc(b.t)}" role="button" tabindex="0"` : '')).join('') + `</div>`;
+    const landed = (b) => !b.earned && (b.ready || b.pending);   // on a guest's phone: they are there, and the stamp is not in the passport yet
+    html += `<h2 class="h2">Stamps</h2><p class="small muted">${guest ? 'A stamp opens when the family lands in a place. They stamp it with a tap; if nobody does, it stamps itself the next morning.' : `A stamp opens when we land. Tap it to stamp the passport${isParentDevice() ? '' : ' (Mum or Dad say yes)'}; if nobody does, it stamps itself the next morning.`}</p><div class="stamps">` +
+      stamps.map((b, k) => (guest ? stampCard(b, k, ' ' + (CITY_KEY[b.t] || '') + (landed(b) ? ' pending' : ''), b.earned ? '✓ ' + esc(fmtDate(b.on || b.opens)) : landed(b) ? 'Landed · stamp to come' : esc(b.hint))
+        : stampCard(b, k, ' ' + (CITY_KEY[b.t] || '') + (b.ready ? ' ready' : b.pending ? ' pending' : ''), b.earned ? '✓ ' + esc(fmtDate(b.on || b.opens)) : esc(b.hint), b.ready ? ` data-stamp="${esc(b.t)}" role="button" tabindex="0"` : ''))).join('') + `</div>`;
     html += `<h2 class="h2">Badges</h2><div class="stamps">` + rest.map((b, k) => stampCard(b, k, ' badge', b.earned ? '✓ earned · ' + b.pts + ' pts' : esc(b.hint))).join('') + `</div>`;
     html += `<h2 class="h2">Levels</h2><div class="card">${LEVELS.map((l) => `<div class="lvrow${pts >= l[0] ? ' got' : ''}"><span>${l[2]} ${esc(l[1])}</span><span class="muted">${l[0]} pts</span></div>`).join('')}</div>`;
+    if (guest) html += `<div class="row"><button class="btn block" data-go-board>🏆 Back to the scoreboard</button></div>`;
     const el = $('#screen-passport'); el.innerHTML = html;
-    wire(el, ctx, player);
-    el.querySelectorAll('[data-stamp]').forEach((d) => d.onclick = () => stampCity(d.dataset.stamp));
+    if (guest) {                         // the names at the top and the way back: nothing else on this page is a button
+      el.querySelectorAll('[data-player]').forEach((b) => b.onclick = () => { setActive(b.dataset.player); renderPassport(); FX.pulse(el.querySelector('.player.active'), 'just', 700); FX.pulse(el.querySelector('.lv-av'), 'bump', 700); });
+      el.querySelector('[data-go-board]').onclick = () => show('quests');
+    } else {
+      wire(el, ctx, player);
+      el.querySelectorAll('[data-stamp]').forEach((d) => d.onclick = () => stampCity(d.dataset.stamp));
+    }
     // stamps and badges earned since this device last showed them slam in one by one, with sparkles
     st.revealed = st.revealed || {};
     const fresh = all.filter((b) => b.earned && !st.revealed[player + '|' + b.id]);

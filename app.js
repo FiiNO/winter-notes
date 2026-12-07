@@ -309,7 +309,7 @@ const Nav = {
   },
 };
 
-const GUEST_SCREENS = ['home', 'map', 'quests', 'story', 'book', 'days', 'moves', 'stays', 'where', 'settings'];   // v62: everything a guest's phone can open; the rest of the app is not drawn there at all
+const GUEST_SCREENS = ['home', 'map', 'quests', 'passport', 'story', 'book', 'days', 'moves', 'stays', 'where', 'settings'];   // v62: everything a guest's phone can open; the rest of the app is not drawn there at all (v68: the Passport too, for reading)
 function show(screen, fromHistory) {
   if (S.guest && GUEST_SCREENS.indexOf(screen) < 0) screen = 'home';
   if (!fromHistory && S.screen !== screen) Nav.push('screen', screen);

@@ -204,6 +204,21 @@ window.Journal = (() => {
     spotMemo.m[key] = out;
     return out.slice();
   }
+  /* v67 (6 Dec 2026). Andy, on a day spent in one place with a card about the place before it: "I don't see a place button or any options
+     to change it". The choice was the places the card's own day touches, so a day spent in one place offered nothing. A card
+     can now also be moved to any place the trip has already been: those are listed after the day's own, most recent first. */
+  const earlyMemo = { F: null, m: {} };
+  function placesEarlier(d, ctx) {
+    ctx = ctx || currentContext();
+    const lim = d > ctx.date ? d : ctx.date, key = d + '|' + lim + '|' + cityOf(d, ctx);
+    if (earlyMemo.F !== S.family) { earlyMemo.F = S.family; earlyMemo.m = {}; }
+    if (earlyMemo.m[key]) return earlyMemo.m[key].slice();
+    const own = placesOn(d, ctx), out = [];
+    const dates = (S.family.days || []).map((x) => x.date).filter((x) => x && x <= lim).sort().reverse();
+    for (const date of dates) for (const c of placesOn(date, ctx).reverse()) if (own.indexOf(c) < 0 && out.indexOf(c) < 0) out.push(c);
+    earlyMemo.m[key] = out;
+    return out.slice();
+  }
   /* the question of the day: the city's list first (by how many days we have been there), then the general list; the same on every device */
   function promptFor(city, date) {
     const P = (S.family.journal || {}).prompts || {}, key = Quests.CITY_KEY[city] || 'any';
@@ -214,8 +229,9 @@ window.Journal = (() => {
     return { id: String(pick.id || key + nth), q: String(pick.q || pick) };
   }
   const placeName = (c) => (c === 'Air' ? 'The sky' : c);
-  function placeRowHtml(spots, cur) {
-    return `<div class="pc-place"><span class="lbl">📍 Sent from</span>` + spots.map((c) => `<button type="button" class="chip${c === cur ? ' on' : ''}" data-place="${esc(c)}" aria-pressed="${c === cur}">${Quests.CITY_EMOJI[c] || '📍'} ${esc(placeName(c))}</button>`).join('') + `</div>`;
+  function placeRowHtml(spots, cur, label, more) {   // more: a last chip that opens the places the trip has already been (v67)
+    return `<div class="pc-place"><span class="lbl">${label || '📍 Sent from'}</span>` + spots.map((c) => `<button type="button" class="chip${c === cur ? ' on' : ''}" data-place="${esc(c)}" aria-pressed="${c === cur}">${Quests.CITY_EMOJI[c] || '📍'} ${esc(placeName(c))}</button>`).join('') +
+      (more ? `<button type="button" class="chip more" data-place-more>Somewhere else…</button>` : '') + `</div>`;
   }
   /* Grandma and Grandpa's phone (2 Nov 2026): the newest story day's pictures arrive on their own after a sync, so the latest
      stories open at once; older ones load on tap, or all of them with Settings → Download all pictures. */
@@ -329,8 +345,9 @@ window.Journal = (() => {
   }
   function pickPlace(id) {
     const po = J.posts[id]; if (!po) return;
-    const ctx = currentContext(), spots = placesOn(po.d, ctx), cur = placeOf(po, ctx).city;
-    openModal(`<h2 class="h2">📍 Where was this postcard written?</h2><p class="small muted">The app goes by the timetable. If the bus ran late, or the card was written afterwards, pick the place here.</p>${placeRowHtml(spots, cur)}`);
+    const ctx = currentContext(), spots = placesOn(po.d, ctx), early = placesEarlier(po.d, ctx), cur = placeOf(po, ctx).city;
+    if (spots.indexOf(cur) < 0 && early.indexOf(cur) < 0) spots.push(cur);
+    openModal(`<h2 class="h2">📍 Where is this postcard from?</h2><p class="small muted">The app goes by the timetable. If the bus ran late, or the card is about a place you have already left, pick it here.</p>${placeRowHtml(spots, cur, '📍 That day')}${early.length ? placeRowHtml(early, cur, '🧳 Earlier on the trip') : ''}`);
     $('#modal-inner').querySelectorAll('[data-place]').forEach((b) => b.onclick = () => {
       closeModal();
       setPlace(id, b.dataset.place).then(() => { J.html = null; if (S.screen === 'story') renderStory(); }).catch((e) => alert((e && e.message) || 'Could not change the place.'));
@@ -594,6 +611,7 @@ window.Journal = (() => {
   function saveDraft() { try { if (J.draft) localStorage.setItem(slot(J.draft.mode), JSON.stringify(J.draft)); } catch (e) { /* blocked */ } }
   function clearDraft() { const mode = J.draft ? J.draft.mode : null; J.draft = null; try { if (mode) localStorage.removeItem(slot(mode)); } catch (e) { /* blocked */ } }
   function openComposer(opts) {
+    J.placeMore = false;
     opts = opts || {};
     const st = Quests.state(), ctx = currentContext(), mode = opts.mode === 'reply' ? 'reply' : 'post', d = opts.d || ctx.date;
     const guest = guestHere();
@@ -638,8 +656,9 @@ window.Journal = (() => {
       html += `<div class="cmedia" id="c-media"></div>${grand ? '' : `<div class="row pc-addrow">${snaps}</div>`}`;   // Grandma and Grandpa, and guests, write back with words and emoji only: no Snap, Photos or Draw (18 Nov 2026)
     } else {
       html += `<div class="pc-edit">${Postcard.cardHtml(dr, { ctx, edit: true, media: dr.media, max: MAX_TEXT })}</div>`;
-      const spots = placesOn(dr.d, ctx); if (spots.indexOf(city) < 0) spots.push(city);
-      if (spots.length > 1) html += placeRowHtml(spots, city);            // a travel day or a day trip: the timetable's answer is marked, and another can be picked
+      const spots = placesOn(dr.d, ctx), early = placesEarlier(dr.d, ctx), wide = J.placeMore || early.indexOf(city) >= 0;   // v67: the places already behind us open on a tap, or when one of them is the card's
+      if (spots.indexOf(city) < 0 && early.indexOf(city) < 0) spots.push(city);
+      if (spots.length > 1 || early.length) html += placeRowHtml(wide ? spots.concat(early) : spots, city, null, !wide && early.length > 0);   // the timetable's answer is marked, and another can be picked
       html += `<div class="row pc-addrow">${snaps}<span class="pc-count" id="c-count"></span></div>`;
       html += `<div class="moods">` + MOODS.map(([id, e, t]) => `<button class="mood${dr.mood === id ? ' on' : ''}" data-mood="${id}"><span class="me">${e}</span><span class="mt">${t}</span></button>`).join('') + `</div>`;
       html += `<button class="chip prompt${dr.q ? ' on' : ''}" id="c-prompt">💭 ${esc(prompt.q)}${dr.q ? ' ✓' : ''}</button>${emoji}`;
@@ -674,6 +693,7 @@ window.Journal = (() => {
     });
     ov.querySelectorAll('[data-mood]').forEach((b) => b.onclick = () => { dr.mood = dr.mood === b.dataset.mood ? '' : b.dataset.mood; ov.querySelectorAll('.mood').forEach((x) => x.classList.toggle('on', x.dataset.mood === dr.mood)); ov.querySelector('#c-sign').innerHTML = Postcard.signHtml(dr); FX.haptic(15); saveDraft(); });
     ov.querySelectorAll('[data-place]').forEach((b) => b.onclick = () => { dr.c = b.dataset.place; saveDraft(); FX.haptic(15); renderComposer(); });   // the card is drawn again as that place's
+    ov.querySelectorAll('[data-place-more]').forEach((b) => b.onclick = () => { J.placeMore = true; renderComposer(); });
     const pr = ov.querySelector('#c-prompt');
     if (pr) pr.onclick = () => { dr.q = dr.q ? '' : prompt.q; pr.classList.toggle('on', !!dr.q); pr.textContent = '💭 ' + prompt.q + (dr.q ? ' ✓' : ''); const q = ov.querySelector('#c-q'); q.textContent = dr.q; q.classList.toggle('hidden', !dr.q); saveDraft(); ta.focus(); };
     let timer = null;
@@ -776,7 +796,7 @@ window.Journal = (() => {
     else {
       const seen = (J.seen[po.id] || []).map((p) => Quests.label(p)), cs = cards && cards[po.id];
       if (seen.length) h += `<div class="pc-seen">👀 Seen by ${esc(seen.join(' and '))}</div>`;
-      h += `<div class="pc-tools">${cs ? (cs.sent ? '<span class="chip pc">📮 sent</span>' : cs.pending ? '<span class="chip pc">📮 waiting for Mum or Dad</span>' : '') : ''}<button class="btn small-btn" data-card="${esc(po.id)}">📤 Send</button>${canDelete(po, st) && placesOn(po.d).length > 1 ? `<button class="btn small-btn" data-place-post="${esc(po.id)}">📍 Place</button>` : ''}${canDelete(po, st) ? `<button class="btn small-btn del" data-del-post="${esc(po.id)}" aria-label="Delete postcard">🗑️</button>` : ''}</div>`;
+      h += `<div class="pc-tools">${cs ? (cs.sent ? '<span class="chip pc">📮 sent</span>' : cs.pending ? '<span class="chip pc">📮 waiting for Mum or Dad</span>' : '') : ''}<button class="btn small-btn" data-card="${esc(po.id)}">📤 Send</button>${canDelete(po, st) && !po.legacy && placesOn(po.d).length + placesEarlier(po.d).length > 1 ? `<button class="btn small-btn" data-place-post="${esc(po.id)}">📍 Place</button>` : ''}${canDelete(po, st) ? `<button class="btn small-btn del" data-del-post="${esc(po.id)}" aria-label="Delete postcard">🗑️</button>` : ''}</div>`;
     }
     return h + `</div>`;
   }
@@ -990,7 +1010,7 @@ window.Journal = (() => {
     }
   }
 
-  return { init, warm, page, promptFor, placeOf, placeAt, placesOn, index, storiesTileHtml, morningHtml, fill, thumb: pic, renderStory, openComposer, openDraw, openViewer, onLeave, addPhoto, addPhotos, downloadAll, refreshBadge, post, cityOf,
+  return { init, warm, page, promptFor, placeOf, placeAt, placesOn, placesEarlier, index, storiesTileHtml, morningHtml, fill, thumb: pic, renderStory, openComposer, openDraw, openViewer, onLeave, addPhoto, addPhotos, downloadAll, refreshBadge, post, cityOf,
     media: (id) => J.media[id] || null, timeOf,
     book: () => ({ posts: ordered().slice().reverse(), cmts: J.cmts }),   // every postcard, oldest first, and the replies by postcard (book.js: the trip book)
     overlayOpen: () => !!J.overlay, overlayBack: () => (J.overlay ? J.overlay.back() : true), diag, scrollToDate, cityStats };

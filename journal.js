@@ -300,6 +300,7 @@ window.Journal = (() => {
     const v = { on: true, p: dr.p, d: dr.d, t: Date.now(), text: String(dr.text || '').trim().slice(0, MAX_TEXT), mood: dr.mood || '', q: dr.q || '', media: (dr.media || []).slice(0, MAX_MEDIA) };
     const to = Postcard.cleanTo(dr.to); if (to && to !== Postcard.TO) v.to = to;   // a card to someone else says so; the usual one stays as small as before
     if (dr.c && Quests.CITY_KEY[dr.c]) v.c = dr.c;                              // the place picked in the composer; without one the card goes by the timetable (placeOf)
+    const today = currentContext().date; if (v.d !== today) v.wd = today;       // v69: written on another day than the one it is for, so its clock time is not that day's (timeOf)
     J.posts[id] = Object.assign({ id, _t: v.t, _d: st.device }, v);
     for (const m of v.media) if (!J.media[m.id]) J.media[m.id] = { id: m.id, k: m.k, p: v.p, d: v.d, tag: 'story', stub: true };
     await putSealed(key, v);
@@ -307,7 +308,7 @@ window.Journal = (() => {
        writing it not sending it"). Both count at once, on the kids' device too, and share one party. */
     let pts = 0; const ticked = [];
     for (const q of ['diary', 'postcard']) if (Quests.complete(v.p, q, v.d, true)) { ticked.push(q); pts += (Quests.QUESTS.find((x) => x.id === q) || {}).pts || 0; }
-    if (pts) Quests.celebrate('💌', `+${pts} points`, ticked.length > 1 ? "Postcard written, and that is today's diary too" : 'Postcard written', v.p, 'quest', pts);
+    if (pts) Quests.celebrate('💌', `+${pts} points`, ticked.length > 1 ? (v.wd ? `Postcard written, and that is the diary for ${fmtDate(v.d)} too` : "Postcard written, and that is today's diary too") : 'Postcard written', v.p, 'quest', pts);
     else Quests.celebrate('💌', 'Posted!', 'Everyone sees your postcard after the next sync', v.p, 'quest');
     return id;
   }
@@ -351,6 +352,43 @@ window.Journal = (() => {
     $('#modal-inner').querySelectorAll('[data-place]').forEach((b) => b.onclick = () => {
       closeModal();
       setPlace(id, b.dataset.place).then(() => { J.html = null; if (S.screen === 'story') renderStory(); }).catch((e) => alert((e && e.message) || 'Could not change the place.'));
+    });
+  }
+  /* v69 (13 Dec 2026). Andy, with a card of pictures from a few days before: "it stamps the card with today's date. We
+     need to fix this so we can retro actively post a postcard from a different day". A postcard for another day could
+     only be started from a button at the foot of the board, and a card once posted kept its day for good. Now the
+     composer has a Day row under the card, and a posted card has "📅 Day" beside "📍 Place" (the phone that wrote it, or
+     a parent's). The days offered are the days of the trip so far, never one still to come. A card for another day
+     carries wd, the day it was written: its clock time belongs to that day, so the card shows the date alone. Moved
+     back to that day, wd goes and the time is back. Points are not moved: the diary tick stays on the day of writing. */
+  function daysSoFar(ctx, also) {        // newest first; also: a day that must be in the list (the card's own)
+    const F = S.family, list = [];
+    for (let d = ctx.date < F.trip.end ? ctx.date : F.trip.end; d >= F.trip.start && list.length < 60; d = Quests.addDays(d, -1)) list.push(d);
+    for (const d of [ctx.date, also]) if (/^\d{4}-\d\d-\d\d$/.test(String(d || '')) && d <= ctx.date && list.indexOf(d) < 0) list.push(d);
+    return list.sort().reverse();
+  }
+  function dayGridHtml(list, cur, ctx) {
+    return `<div class="pc-days">${list.map((d) => { const c = cityOf(d, ctx); return `<button type="button" class="day${d === ctx.date ? ' today' : ''}${d === cur ? ' on' : ''}" data-d="${esc(d)}" aria-pressed="${d === cur}" aria-label="${esc(fmtDate(d))}${d === ctx.date ? ', today' : ''}"><span class="de">${Quests.CITY_EMOJI[c] || '📍'}</span><span class="dn">${+d.slice(8, 10)}</span><span class="dw">${esc(fmtDate(d).slice(-3))}</span></button>`; }).join('')}</div>`;
+  }
+  const otherDay = (po) => !!(po && po.wd && po.wd !== po.d);            // a card for a day other than the one it was written on
+  async function setDay(id, d) {
+    const po = J.posts[id], ctx = currentContext(); if (!po || po.legacy || po.d === d || daysSoFar(ctx, po.d).indexOf(d) < 0) return;
+    const v = Object.assign({}, po); delete v.id; delete v._t; delete v._d;
+    keepWriter(v, po);
+    const first = po.wd || po.d;                                          // the day it was written, as far as the card knows
+    v.d = d;
+    if (d === first) delete v.wd; else v.wd = first;
+    if (v.c && placeAt(d, po.t, ctx).city === v.c) delete v.c;            // the place picked by hand is that day's own: back on the timetable
+    J.posts[id] = Object.assign({ id, _t: po._t, _d: po._d }, v);
+    await putSealed('post|' + id, v);
+  }
+  function pickDayFor(id) {               // "📅 Day" on a posted card
+    const po = J.posts[id]; if (!po) return;
+    const ctx = currentContext();
+    openModal(`<h2 class="h2">📅 Which day is this postcard for?</h2><p class="small muted">A card written later can go on the day it is about. Its pictures, replies and ❤️ go with it. Points stay as they are.</p>${dayGridHtml(daysSoFar(ctx, po.d), po.d, ctx)}`);
+    $('#modal-inner').querySelectorAll('[data-d]').forEach((b) => b.onclick = () => {
+      closeModal();
+      setDay(id, b.dataset.d).then(() => { J.html = null; if (S.screen === 'story') { renderStory(); jumpTo(id); } }).catch((e) => alert((e && e.message) || 'Could not change the day.'));
     });
   }
   async function deleteComment(postId, id) {
@@ -568,7 +606,8 @@ window.Journal = (() => {
       count.textContent = many ? `${J.viewer.i + 1} of ${ids.length}` : ''; note.textContent = HINT;
       if (!m) { info.textContent = 'That picture is gone.'; sv.disabled = true; return; }
       sv.disabled = false; sv.textContent = m.k === 'drawing' ? '⬇️ Save drawing' : '⬇️ Save photo';
-      info.textContent = `${Quests.label(m.p)}${m.d ? ' · ' + fmtDate(m.d) : ''}${m.tag === 'morning' ? ' · morning photo' : m.k === 'drawing' ? ' · drawing' : ''}${m.local ? ' · not backed up yet' : ''}`;
+      const card = Object.values(J.posts).find((po) => (po.media || []).some((x) => x.id === m.id)), md = card && card.d ? card.d : m.d;   // v69: a picture on a postcard goes by the card's day
+      info.textContent = `${Quests.label(m.p)}${md ? ' · ' + fmtDate(md) : ''}${m.tag === 'morning' ? ' · morning photo' : m.k === 'drawing' ? ' · drawing' : ''}${m.local ? ' · not backed up yet' : ''}`;
       const u = await Media.url(m.id, kindOf(m));
       if (!J.viewer || J.viewer.ids !== ids || ids[J.viewer.i] !== m.id) return;   // by id: a sync in the meantime rebuilds J.media with new objects (15 Nov 2026; comparing the objects left the picture blank)
       if (u) img.src = u; else note.textContent = 'Not downloaded yet: this picture needs internet.';
@@ -611,7 +650,7 @@ window.Journal = (() => {
   function saveDraft() { try { if (J.draft) localStorage.setItem(slot(J.draft.mode), JSON.stringify(J.draft)); } catch (e) { /* blocked */ } }
   function clearDraft() { const mode = J.draft ? J.draft.mode : null; J.draft = null; try { if (mode) localStorage.removeItem(slot(mode)); } catch (e) { /* blocked */ } }
   function openComposer(opts) {
-    J.placeMore = false;
+    J.placeMore = false; J.dayMore = false;
     opts = opts || {};
     const st = Quests.state(), ctx = currentContext(), mode = opts.mode === 'reply' ? 'reply' : 'post', d = opts.d || ctx.date;
     const guest = guestHere();
@@ -656,6 +695,8 @@ window.Journal = (() => {
       html += `<div class="cmedia" id="c-media"></div>${grand ? '' : `<div class="row pc-addrow">${snaps}</div>`}`;   // Grandma and Grandpa, and guests, write back with words and emoji only: no Snap, Photos or Draw (18 Nov 2026)
     } else {
       html += `<div class="pc-edit">${Postcard.cardHtml(dr, { ctx, edit: true, media: dr.media, max: MAX_TEXT })}</div>`;
+      const days = daysSoFar(ctx, dr.d);                                 // v69: the day the card is for, and the other days of the trip so far on a tap
+      if (days.length > 1) html += `<div class="pc-place pc-when"><span class="lbl">📅 Day</span><button type="button" class="chip on" data-day-more aria-pressed="true">${esc(fmtDate(dr.d))}${dr.d === ctx.date ? ' · today' : ''}</button>${J.dayMore ? '' : `<button type="button" class="chip more" data-day-more>Another day…</button>`}</div>${J.dayMore ? dayGridHtml(days, dr.d, ctx) : ''}`;
       const spots = placesOn(dr.d, ctx), early = placesEarlier(dr.d, ctx), wide = J.placeMore || early.indexOf(city) >= 0;   // v67: the places already behind us open on a tap, or when one of them is the card's
       if (spots.indexOf(city) < 0 && early.indexOf(city) < 0) spots.push(city);
       if (spots.length > 1 || early.length) html += placeRowHtml(wide ? spots.concat(early) : spots, city, null, !wide && early.length > 0);   // the timetable's answer is marked, and another can be picked
@@ -694,6 +735,13 @@ window.Journal = (() => {
     ov.querySelectorAll('[data-mood]').forEach((b) => b.onclick = () => { dr.mood = dr.mood === b.dataset.mood ? '' : b.dataset.mood; ov.querySelectorAll('.mood').forEach((x) => x.classList.toggle('on', x.dataset.mood === dr.mood)); ov.querySelector('#c-sign').innerHTML = Postcard.signHtml(dr); FX.haptic(15); saveDraft(); });
     ov.querySelectorAll('[data-place]').forEach((b) => b.onclick = () => { dr.c = b.dataset.place; saveDraft(); FX.haptic(15); renderComposer(); });   // the card is drawn again as that place's
     ov.querySelectorAll('[data-place-more]').forEach((b) => b.onclick = () => { J.placeMore = true; renderComposer(); });
+    ov.querySelectorAll('[data-day-more]').forEach((b) => b.onclick = () => { J.dayMore = !J.dayMore; renderComposer(); });
+    ov.querySelectorAll('.pc-days [data-d]').forEach((b) => b.onclick = () => {   // v69: the card is drawn again for that day: its date, its postmark and that day's place
+      const d = b.dataset.d, ctx = currentContext(); if (daysSoFar(ctx, dr.d).indexOf(d) < 0) return;
+      dr.d = d; J.dayMore = false;
+      if (dr.c && placeOf(Object.assign({}, dr, { c: '' }), ctx).city === dr.c) delete dr.c;   // the place picked by hand is that day's own
+      saveDraft(); FX.haptic(15); renderComposer();
+    });
     const pr = ov.querySelector('#c-prompt');
     if (pr) pr.onclick = () => { dr.q = dr.q ? '' : prompt.q; pr.classList.toggle('on', !!dr.q); pr.textContent = '💭 ' + prompt.q + (dr.q ? ' ✓' : ''); const q = ov.querySelector('#c-q'); q.textContent = dr.q; q.classList.toggle('hidden', !dr.q); saveDraft(); ta.focus(); };
     let timer = null;
@@ -767,6 +815,7 @@ window.Journal = (() => {
      newest few cards and offers the older ones on a button. The same on every device; Grandma and Grandpa's phone has no
      writing, sending or deleting, and larger buttons (styles.css). */
   function timeOf(po, ctx) {
+    if (otherDay(po)) return '';          // v69: written on another day, so the hour on the clock was not that day's
     try { return new Intl.DateTimeFormat('en-GB', { timeZone: placeOf(po, ctx).tz, hour: '2-digit', minute: '2-digit' }).format(new Date(po.t || 0)); } catch (e) { return ''; }
   }
   function pic(m) { return `<img class="${m.k === 'drawing' ? 'dr' : 'ph'}" data-oid="${esc(m.k === 'drawing' ? m.id : m.id + 't')}" data-kind="${m.k === 'drawing' ? 'drawing' : 'thumb'}" alt="">`; }
@@ -796,7 +845,7 @@ window.Journal = (() => {
     else {
       const seen = (J.seen[po.id] || []).map((p) => Quests.label(p)), cs = cards && cards[po.id];
       if (seen.length) h += `<div class="pc-seen">👀 Seen by ${esc(seen.join(' and '))}</div>`;
-      h += `<div class="pc-tools">${cs ? (cs.sent ? '<span class="chip pc">📮 sent</span>' : cs.pending ? '<span class="chip pc">📮 waiting for Mum or Dad</span>' : '') : ''}<button class="btn small-btn" data-card="${esc(po.id)}">📤 Send</button>${canDelete(po, st) && !po.legacy && placesOn(po.d).length + placesEarlier(po.d).length > 1 ? `<button class="btn small-btn" data-place-post="${esc(po.id)}">📍 Place</button>` : ''}${canDelete(po, st) ? `<button class="btn small-btn del" data-del-post="${esc(po.id)}" aria-label="Delete postcard">🗑️</button>` : ''}</div>`;
+      h += `<div class="pc-tools">${cs ? (cs.sent ? '<span class="chip pc">📮 sent</span>' : cs.pending ? '<span class="chip pc">📮 waiting for Mum or Dad</span>' : '') : ''}<button class="btn small-btn" data-card="${esc(po.id)}">📤 Send</button>${canDelete(po, st) && !po.legacy && placesOn(po.d).length + placesEarlier(po.d).length > 1 ? `<button class="btn small-btn" data-place-post="${esc(po.id)}">📍 Place</button>` : ''}${canDelete(po, st) && !po.legacy && daysSoFar(currentContext(), po.d).length > 1 ? `<button class="btn small-btn" data-day-post="${esc(po.id)}">📅 Day</button>` : ''}${canDelete(po, st) ? `<button class="btn small-btn del" data-del-post="${esc(po.id)}" aria-label="Delete postcard">🗑️</button>` : ''}</div>`;
     }
     return h + `</div>`;
   }
@@ -876,6 +925,7 @@ window.Journal = (() => {
       setTimeout(() => { b.textContent = label; b.disabled = false; }, 3000);
     });
     root.querySelectorAll('[data-place-post]').forEach((b) => b.onclick = () => pickPlace(b.dataset.placePost));
+    root.querySelectorAll('[data-day-post]').forEach((b) => b.onclick = () => pickDayFor(b.dataset.dayPost));
     root.querySelectorAll('[data-del-post]').forEach((b) => b.onclick = () => { if (confirm('Delete this postcard for everyone?')) deletePost(b.dataset.delPost).then(() => renderStory()); });
     root.querySelectorAll('[data-del-cmt]').forEach((b) => b.onclick = () => { const [postId, id] = b.dataset.delCmt.split('|'); if (confirm('Delete this reply for everyone?')) { const done = deleteComment(postId, id); refreshPanel(postId); done.then(() => renderStory()); } });
   }
@@ -933,10 +983,8 @@ window.Journal = (() => {
     setTimeout(() => { const c = [...document.querySelectorAll('#screen-story .pcard')].find((x) => x.dataset.post === postId); if (c) c.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, 60);
   }
   function pickDay() {                    // a postcard for a day that has gone by: any day of the trip so far
-    const ctx = currentContext(), F = S.family, list = [];
-    for (let d = ctx.date < F.trip.end ? ctx.date : F.trip.end; d >= F.trip.start && list.length < 60; d = Quests.addDays(d, -1)) list.push(d);
-    if (ctx.date < F.trip.start) list.push(ctx.date);
-    openModal(`<h2 class="h2">📅 Which day is the postcard for?</h2><div class="pc-days">${list.map((d) => { const c = cityOf(d, ctx); return `<button class="day${d === ctx.date ? ' today' : ''}" data-d="${esc(d)}"><span class="de">${Quests.CITY_EMOJI[c] || '📍'}</span><span class="dn">${+d.slice(8, 10)}</span><span class="dw">${esc(fmtDate(d).slice(-3))}</span></button>`; }).join('')}</div>`);
+    const ctx = currentContext();
+    openModal(`<h2 class="h2">📅 Which day is the postcard for?</h2>${dayGridHtml(daysSoFar(ctx), '', ctx)}`);
     $('#modal-inner').querySelectorAll('[data-d]').forEach((b) => b.onclick = () => { closeModal(); openComposer({ mode: 'post', d: b.dataset.d }); });
   }
   function wireBoard(el) {
@@ -1010,7 +1058,7 @@ window.Journal = (() => {
     }
   }
 
-  return { init, warm, page, promptFor, placeOf, placeAt, placesOn, placesEarlier, index, storiesTileHtml, morningHtml, fill, thumb: pic, renderStory, openComposer, openDraw, openViewer, onLeave, addPhoto, addPhotos, downloadAll, refreshBadge, post, cityOf,
+  return { init, warm, page, promptFor, placeOf, placeAt, placesOn, placesEarlier, daysSoFar, setDay, index, storiesTileHtml, morningHtml, fill, thumb: pic, renderStory, openComposer, openDraw, openViewer, onLeave, addPhoto, addPhotos, downloadAll, refreshBadge, post, cityOf,
     media: (id) => J.media[id] || null, timeOf,
     book: () => ({ posts: ordered().slice().reverse(), cmts: J.cmts }),   // every postcard, oldest first, and the replies by postcard (book.js: the trip book)
     overlayOpen: () => !!J.overlay, overlayBack: () => (J.overlay ? J.overlay.back() : true), diag, scrollToDate, cityStats };

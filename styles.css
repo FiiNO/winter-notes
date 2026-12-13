@@ -523,6 +523,8 @@ img.missing { opacity: 0.3; }
 .v-note { flex: 0 0 auto; padding: 4px 12px calc(10px + env(safe-area-inset-bottom)); background: #111; text-align: center; font-size: 0.8em; font-weight: 700; opacity: 0.8; min-height: 1.6em; }
 .pc-days { display: flex; flex-wrap: wrap; margin: 8px -3px 0; }
 .pc-days .day { margin: 3px; }
+.pc-days .day.on { border-color: var(--text); box-shadow: 0 0 0 3px var(--city); }   /* v69: the day the postcard is for */
+.pc-when + .pc-days { margin-top: 0; margin-bottom: 6px; }
 @media (min-width: 700px) { :root { --fs: 19px; } main { padding: 20px; } #map { height: 70vh; } .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .stamps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   #screen-home .tiles:not(.quick) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }   /* Home's pair (Tonight, Next move) fills its row: three columns left a hole beside it */
 #screen-home .tiles:not(.quick) > .tile:only-child { grid-column: 1 / -1; }   /* before the trip "Next move" stands alone: the full row, not a tall half */
@@ -733,8 +735,9 @@ img.missing { opacity: 0.3; }
 .pc-cmt .xdel { flex: 0 0 auto; min-width: 40px; min-height: 40px; border: 0; background: transparent; }
 .pc-say { display: block; width: 100%; min-height: 50px; margin-top: 10px; padding: 0 18px; border-radius: 999px; border: 2px solid var(--border); background: var(--bg); color: var(--muted); font-weight: 800; text-align: left; }
 .pc-tools { display: flex; flex-wrap: wrap; align-items: center; margin-top: 4px; }
-.pc-tools .btn { margin-right: 8px; }
-.pc-tools .del { margin-left: auto; margin-right: 0; }
+.pc-tools .btn { margin-right: 6px; }
+.pc-tools .del { margin-left: auto; margin-right: 0; min-width: 40px; }
+.pc-tools [data-card], .pc-tools [data-place-post], .pc-tools [data-day-post], .pc-tools .del { padding-left: 8px; padding-right: 8px; }   /* v69: Send, Place, Day and the bin on one row of a 360 px phone */
 .pc-seen { margin: 8px 4px 0; font-size: 0.8em; font-weight: 800; color: var(--c-home); }
 /* Grandma and Grandpa's phone: bigger targets, and the one thing to do is a filled button */
 html[data-role="grand"] .rx { min-width: 50px; min-height: 58px; font-size: 1.55em; }
